@@ -10,7 +10,7 @@ on:
       - ".github/workflows/validate-vendor-evidence.yml"
   push:
     branches:
-      - main
+      - idric-x86-aggressive-backend
       - research/x86-isa-inventory
     paths:
       - "research/vendor-differences.tsv"
