@@ -9,7 +9,9 @@ permissions:
 
 jobs:
   full-system-speaker-tone:
-    runs-on: ubuntu-latest
+    # Link the guest ALSA program against the same Ubuntu series as the
+    # Noble root filesystem. Keep the baseline qemu64 guest CPU unchanged.
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - name: Check out x86 backend
