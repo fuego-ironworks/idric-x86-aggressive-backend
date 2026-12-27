@@ -8,23 +8,48 @@ Not a complete Idriç System.File implementation or SDF runtime acceptance.
 The host Python 3 encoder emits static direct x86-64 ELF64. The resulting
 program needs no Python, C compiler, linker, libc, CRT, RefC, or Chez.
 
-It takes one filename in argv[1], opens O_RDONLY, reads in 65,536-byte
-chunks to a stack buffer, retries EINTR and partial writes, writes raw
-bytes to stdout, closes input and exits:
-0 success, 64 missing argument, 66 open failure, 74 read/write/close error.
-It performs no mailbox writes, renames, deletes, locking or journaling.
+It takes exactly one filename in argv[1], opens O_RDONLY, reads in 65,536-byte
+chunks to a stack buffer and writes raw bytes to stdout. It retries interrupted
+open, fstat, read and write operations and loops on partial writes. It attempts
+close once at EOF or on a returned error after opening the file.
+
+Exit codes are 0 for success, 64 for the wrong argument count, 66 for open
+failure and 74 for descriptor checks or returned read, write or close errors.
+A signal such as SIGPIPE can terminate the process before error handling.
+The exit code alone cannot distinguish all failure stages.
+
+The reader requires successful fstat calls on the opened input and stdout
+before reading any bytes. It refuses to write if both descriptors name
+regular files with the same device and inode. This covers hard links,
+symlinks and a file renamed after stdout was opened. The reader cannot
+undo truncation by the shell before startup. Choose a separate destination.
+The fixture never locks the input or takes a snapshot of a growing file.
 
 Code: backend/native_file_io.py
 Linux native tests use NUL bytes, high bytes, CRLF and multiple chunks.
+The self-append tests cap file growth at 4 KiB and check identity, length
+and contents. A second executable replaces write with exit so an attempted
+write can be detected independently of any change to the file.
 The NetBSD image passes ELF/PT_NOTE and instruction inspection only;
 NetBSD native execution has NOT been performed.
 
 ## Native ABI
 
 NetBSD sys/sys/syscall.h lists exit=1, read=3, write=4, open=5, close=6.
-Syscall arguments are rdi/rsi/rdx/r10/r8/r9. The kernel sets carry for
-failure and returns positive errno in rax; Linux uses negative errno
-and different syscall numbers. The generated code keeps these separate.
+For amd64, NetBSD [__fstat50, number 440](https://github.com/NetBSD/src/blob/netbsd-10/sys/sys/syscall.h#L1225-L1226)
+returns [struct stat](https://github.com/NetBSD/src/blob/netbsd-10/sys/sys/stat.h#L59-L63).
+The [amd64 layout](https://github.com/golang/go/blob/go1.23.4/src/syscall/ztypes_netbsd_amd64.go#L60-L64)
+places device, inode and mode at offsets 0, 16 and 8, with four padding
+bytes between mode and inode.
+Linux [fstat, number 5](https://github.com/torvalds/linux/blob/v6.6/arch/x86/entry/syscalls/syscall_64.tbl#L16)
+uses [offsets 0, 8 and 24](https://github.com/torvalds/linux/blob/v6.6/arch/x86/include/uapi/asm/stat.h#L83-L89).
+Both compare 64-bit device and inode values and mask the 32-bit mode.
+Syscall arguments are rdi/rsi/rdx/r10/r8/r9. The [NetBSD kernel](https://github.com/NetBSD/src/blob/netbsd-10/sys/arch/x86/x86/syscall.c#L140-L161)
+sets carry on failure and returns positive errno in rax. Linux uses negative
+errno and different syscall numbers. At process entry the NetBSD kernel
+[writes argc followed by argv](https://github.com/NetBSD/src/blob/netbsd-10/sys/kern/kern_exec.c#L1782-L1806)
+on the [initial stack](https://github.com/NetBSD/src/blob/netbsd-10/sys/arch/amd64/amd64/machdep.c#L1384-L1391).
+On both targets the reader loads the long argc at rsp and argv[1] at rsp+16.
 
 NetBSD executable ELF requires the NetBSD identification PT_NOTE. The
 direct packager places its note inside a mapped PT_LOAD segment with an

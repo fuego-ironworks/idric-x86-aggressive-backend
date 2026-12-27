@@ -2,10 +2,12 @@
 """Direct x86-64 ELF file-reading runtime fixture for Linux and NetBSD.
 
 This is a target-level I/O acceptance program, NOT YET compiler-produced
-from a checked Idriç IO expression. It reads argv[1] in fixed-size chunks,
-retries EINTR and short writes, and copies raw bytes to stdout; it never
-opens the file for writing or modifies the source. Python runs only at
-cross-compile time; the output executable has no Python/libc dependencies.
+from a checked Idriç IO expression. It takes exactly one input path and
+refuses to copy a regular file onto itself through stdout. The check runs
+after process entry and cannot undo truncation by shell redirection.
+It reads in fixed-size chunks and retries interrupted transfers and short
+writes. Python runs only at cross-compile time. The executable has no
+Python or libc dependency.
 """
 
 from __future__ import annotations
@@ -21,9 +23,18 @@ except ModuleNotFoundError:
 
 # NetBSD syscall numbers: sys/sys/syscall.h; Linux numbers: asm/unistd_64.h.
 SYSCALLS = {
-    "linux-x86_64": dict(exit=60, read=0, write=1, open=2, close=3),
-    "netbsd-x86_64": dict(exit=1, read=3, write=4, open=5, close=6),
+    "linux-x86_64": dict(exit=60, read=0, write=1, open=2, close=3, fstat=5),
+    "netbsd-x86_64": dict(exit=1, read=3, write=4, open=5, close=6, fstat=440),
 }
+# Native amd64 struct stat: 64-bit device and inode, 32-bit mode.
+# Linux arch/x86/include/uapi/asm/stat.h and NetBSD sys/sys/stat.h (__fstat50).
+# The read buffer doubles as a single stat scratch area before any reads.
+STAT_OFFSETS = {
+    "linux-x86_64": dict(device=0, inode=8, mode=24),
+    "netbsd-x86_64": dict(device=0, inode=16, mode=8),
+}
+FILE_TYPE_MASK = 0o170000
+REGULAR_FILE = 0o100000
 BUFFER_BYTES = 65536
 RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI = range(8)
 R8, R9, R10, R11, R12, R13 = range(8, 14)
@@ -156,13 +167,49 @@ def make_file_reader(target: str) -> tuple[bytes, str]:
         encoder.jump(b"\x0f\x84", label, "je")
         encoder.jump(b"\xe9", failure, "jmp")
 
+    def stat_type(label: str, *, stdout: bool) -> None:
+        encoder.label(label)
+        if stdout:
+            encoder.reg_imm(RDI, 1)
+        else:
+            encoder.reg_reg(RDI, RBX)
+        encoder.lea_rsp(RSI)
+        checked_syscall("fstat", label + "_error")
+        # Mask the 32-bit mode before comparing. Never test permissions.
+        offset = STAT_OFFSETS[target]["mode"]
+        encoder.emit(b"\x8b\x84\x24" + struct.pack("<i", offset),
+                     f"mov eax, [rsp + {offset}] ; st_mode")
+        encoder.emit(b"\x25" + struct.pack("<I", FILE_TYPE_MASK), "and eax, S_IFMT")
+
     encoder.cmp_argc_two()
-    encoder.jump(b"\x0f\x82", "usage_error", "jb")
+    encoder.jump(b"\x0f\x85", "usage_error", "jne")
+    encoder.label("open_again")
     encoder.mov_from_rsp(RDI, 16)  # argv[1] at process entry
     encoder.reg_imm(RSI, 0)       # O_RDONLY (no mode argument needed)
     checked_syscall("open", "open_error")
     encoder.reg_reg(RBX, RAX)     # file descriptor, survives kernel syscalls
+    encoder.cmp_rax_signed32(1)   # open reused a closed stdout
+    encoder.jump(b"\x0f\x84", "close_after_error", "je")
     encoder.sub_rsp(BUFFER_BYTES) # writable stack buffer; no heap or libc
+
+    # Check both descriptors even if a nonregular input reaches EOF immediately.
+    # Preserve the input type and identity while fstat overwrites the buffer.
+    stat_type("stat_input", stdout=False)
+    encoder.reg_reg(RBP, RAX)
+    encoder.mov_from_rsp(R12, STAT_OFFSETS[target]["device"])
+    encoder.mov_from_rsp(R13, STAT_OFFSETS[target]["inode"])
+    stat_type("stat_stdout", stdout=True)
+    encoder.cmp_rax_signed32(REGULAR_FILE)
+    encoder.jump(b"\x0f\x85", "read_again", "jne")
+    encoder.reg_reg(RAX, RBP)
+    encoder.cmp_rax_signed32(REGULAR_FILE)
+    encoder.jump(b"\x0f\x85", "read_again", "jne")
+    encoder.mov_from_rsp(RAX, STAT_OFFSETS[target]["device"])
+    encoder.bin_reg(0x39, RAX, R12, "cmp")
+    encoder.jump(b"\x0f\x85", "read_again", "jne")
+    encoder.mov_from_rsp(RAX, STAT_OFFSETS[target]["inode"])
+    encoder.bin_reg(0x39, RAX, R13, "cmp")
+    encoder.jump(b"\x0f\x84", "close_after_error", "je")
 
     encoder.label("read_again")
     encoder.reg_reg(RDI, RBX)
@@ -180,7 +227,7 @@ def make_file_reader(target: str) -> tuple[bytes, str]:
     encoder.reg_reg(RDX, R12)
     checked_syscall("write", "write_error")
     encoder.test_reg(RAX)
-    encoder.jump(b"\x0f\x84", "io_error", "jz") # zero progress is not success
+    encoder.jump(b"\x0f\x84", "close_after_error", "jz") # zero progress is not success
     encoder.bin_reg(0x29, R12, RAX, "sub")
     encoder.bin_reg(0x01, R13, RAX, "add")
     encoder.test_reg(R12)
@@ -192,14 +239,24 @@ def make_file_reader(target: str) -> tuple[bytes, str]:
     checked_syscall("close", "io_error")
     exit_status(0)
 
-    encoder.label("read_error")
-    retry_if_intr("read_again", "io_error")
-    encoder.label("write_error")
-    retry_if_intr("write_remaining", "io_error")
+    for label, retry in (("stat_input_error", "stat_input"),
+                         ("stat_stdout_error", "stat_stdout"),
+                         ("read_error", "read_again"),
+                         ("write_error", "write_remaining")):
+        encoder.label(label)
+        retry_if_intr(retry, "close_after_error")
     encoder.label("open_error")
+    encoder.cmp_rax_signed32(4 if netbsd else -4)
+    encoder.jump(b"\x0f\x84", "open_again", "je")
     exit_status(66)              # EX_NOINPUT
     encoder.label("usage_error")
     exit_status(64)              # EX_USAGE
+    encoder.label("close_after_error")
+    # Preserve the original I/O failure. Never retry close on a possibly
+    # released descriptor or turn successful cleanup into successful I/O.
+    encoder.reg_reg(RDI, RBX)
+    encoder.reg_imm(RAX, numbers["close"])
+    encoder.syscall("close")
     encoder.label("io_error")
     exit_status(74)              # EX_IOERR
     return encoder.finish()
