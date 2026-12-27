@@ -1,0 +1,30 @@
+EDRIC_ONE_STEP	1
+source_sha256	bfca249e15a0e92e83d7a648c3cc1658a685257c6dcf2f7218c598d2ef122ea8
+compiler_head	isomorphisms/Idric	29420f7e5a954ba0a66f622f0311298f823fbfff
+core_typecheck	PASS
+representation	idris2-anf-show-0.8.0
+body_sha256	4916894fdddb448fceab8f111f111d83906186053cce3dc4285d50b5defd7b01
+definitions_begin
+{__mainExpression:0} = []: %let v0 = (<{{__mainExpression:0}:0} underapp 1>()) in (PrimIO.unsafePerformIO(v0))
+{{__mainExpression:0}:0} = [0]: ProcessArguments.main(v0)
+_builtin.NIL = Constructor tag Just 0 arity 0 newtype by Nothing
+_builtin.CONS = Constructor tag Just 1 arity 2 newtype by Nothing
+_builtin.NOTHING = Constructor tag Just 0 arity 0 newtype by Nothing
+_builtin.JUST = Constructor tag Just 1 arity 1 newtype by Nothing
+prim__sub_Integer = [0, 1]: %op -Integer(v0, v1)
+ProcessArguments.main = [0]: %let v1 = (%let v2 = ('!') in (Prelude.IO.prim__putChar(v2, v0))) in (%let v3 = (ProcessArguments.argument_count(v0)) in (%let v13 = (%let v5 = (%let v4 = (3) in (%op cast-Integer-Int(v4))) in (__idric_one_step_2(v3, v5))) in (%case v13 of { %constalt(1) => %let v6 = (%let v7 = (2) in (ProcessArguments.argument_at(v7, v0))) in (%let v11 = (%let v8 = ("zebra") in (__idric_one_step_0(v6, v8))) in (%case v11 of { %constalt(1) => %let v9 = ('Y') in (Prelude.IO.prim__putChar(v9, v0))| %constalt(0) => %let v10 = ('N') in (Prelude.IO.prim__putChar(v10, v0)) Nothing }))| %constalt(0) => %let v12 = ('-') in (Prelude.IO.prim__putChar(v12, v0)) Nothing })))
+ProcessArguments.argument_count = Foreign call ["scheme:blodwen-arg-count", "C:idris2_getArgCount, libidris2_support, idris_support.h", "node:lambda:() => process.argv.length - 1"] [%World] -> IORes Int
+ProcessArguments.argument_at = Foreign call ["scheme:blodwen-arg", "C:idris2_getArg, libidris2_support, idris_support.h", "node:lambda:n => process.argv[n + 1]"] [Int, %World] -> IORes String
+Prelude.Types.prim__integerToNat = [0]: %let v2 = (%let v1 = (0) in (%op <=Integer(v1, v0))) in (%case v2 of { %constalt(0) => 0 Just v0 })
+Prelude.EqOrd.compare = [0, 1]: %let v3 = (Prelude.EqOrd.<(v0, v1)) in (%case v3 of { %constalt(1) => 0| %constalt(0) => %let v2 = (__idric_one_step_1(v0, v1)) in (%case v2 of { %constalt(1) => 1| %constalt(0) => 2 Nothing }) Nothing })
+__idric_one_step_0 = [0, 1]: %let v2 = (%op ==String(v0, v1)) in (%case v2 of { %constalt(0) => 0 Just 1 })
+__idric_one_step_1 = [0, 1]: %let v2 = (%op ==Integer(v0, v1)) in (%case v2 of { %constalt(0) => 0 Just 1 })
+__idric_one_step_2 = [0, 1]: %let v2 = (%op ==Int(v0, v1)) in (%case v2 of { %constalt(0) => 0 Just 1 })
+Prelude.EqOrd.< = [0, 1]: %let v2 = (%op <Integer(v0, v1)) in (%case v2 of { %constalt(0) => 0 Just 1 })
+Prelude.EqOrd.compareInteger = [0, 1]: Prelude.EqOrd.compare(v0, v1)
+Prelude.IO.prim__putChar = Foreign call ["C:putchar,libc 6", "node:lambda:x=>process.stdout.write(x)", "browser:lambda:x=>console.log(x)"] [Char, %World] -> IORes Unit
+PrimIO.unsafePerformIO = [0]: %let v1 = (<PrimIO.{unsafePerformIO:0} underapp 1>(v0)) in (PrimIO.unsafeCreateWorld(v1))
+PrimIO.{unsafePerformIO:0} = [0, 1]: v0 @ (v1)
+PrimIO.unsafeCreateWorld = [0]: %let v1 = (%MkWorld) in (v0 @ (v1))
+definitions_end
+end

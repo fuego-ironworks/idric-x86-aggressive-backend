@@ -11,7 +11,7 @@ test "$(git -C "$compiler_repo" rev-parse HEAD)" = "$pin"
 mkdir -p "$out"
 printf 'compiler\t%s\nbackend\t%s\nbaseline\t%s\n' "$pin" "$(git rev-parse HEAD)" "$baseline" > "$out/revisions.tsv"
 # The reduced callback is generated first, exactly as in compiler PR #158.
-for name in OrderedClosure OrderedDirect OrderedNamed ReversedClosure CapturedClosure; do
+for name in OrderedClosure OrderedDirect OrderedNamed ReversedClosure CapturedClosure ConstructorCallbacks; do
   source="$root/fixtures/closures/$name.idric"
   "$compiler_repo/_/edric" --emit-one-step "$source" -o "$out/$name.one-step"
   "$compiler_repo/_/edric" --emit-one-step "$source" -o "$out/$name.repeat.one-step"
@@ -31,6 +31,7 @@ old=$(mktemp -d)
 trap 'git worktree remove --force "$old" >/dev/null 2>&1 || true; rmdir "$old" 2>/dev/null || true' EXIT
 git worktree add --detach "$old" "$baseline"
 status=0
+PYTHONPATH="$root" python3 scripts/check_process_arguments.py "$compiler_repo" "$out/process-arguments" || status=1
 while read -r name expected; do
   source="$root/fixtures/closures/$name.idric"
   if ! python3 -m backend.idric_x86 "$out/$name.one-step" --source "$source" \
@@ -59,8 +60,13 @@ OrderedDirect 4142
 OrderedNamed 4142
 ReversedClosure 4241
 CapturedClosure 4142
+ConstructorCallbacks 215859414241435a442e
 CASES
 
+# Verify that the executable case actually projected all three constructor shapes.
+for constructor in Both One Quiet; do
+  grep -F "ConstructorCallbacks.$constructor constructor_match" "$out/ConstructorCallbacks.instructions"
+done
 # Structural and native receipt checks are distinct from the compiler frontier.
 # Compare old and new on the original checked file artifact for each target.
 for target in linux-x86_64 netbsd-x86_64; do
@@ -79,14 +85,16 @@ artifact, source, target, directory, implementation = sys.argv[1:]
 directory = Path(directory)
 prefix = directory / f"file-{implementation}-{target}"
 parsed = parse_checked_artifact(Path(artifact))
-assert len(parsed.definitions) == 158, len(parsed.definitions)
+if len(parsed.definitions) != 158:
+    raise SystemExit(f"expected 158 file definitions, observed {len(parsed.definitions)}")
 output = prefix.with_suffix(".elf")
 output.unlink(missing_ok=True)
 try:
     compile_artifact(Path(artifact), output, prefix.with_suffix(".listing"),
                      Path(source), target=target)
 except (ArtifactError, UnsupportedError) as error:
-    assert not output.exists()
+    if output.exists():
+        raise SystemExit(f"rejected file program left an executable at {output}")
     result = f"REJECTED\t{error.code}\t{error.detail}"
 else:
     result = "COMPILED_NOT_RUN\tno file semantics claimed"
@@ -107,17 +115,18 @@ if (cd "$old"; python3 -m backend.idric_x86 "$out/OrderedClosure.one-step" \
 elif ! grep -F 'under_application' "$out/OrderedClosure.baseline.log"; then
   cat "$out/OrderedClosure.baseline.log" >&2; status=1
 fi
-# A different diagnostic alone is not proof of implemented file I/O. Require
-# that the original failure is no longer the erased/closure parser rejection.
+# The file witness constructs the HasIO dictionary and invokes its selected
+# methods before requesting argc. Only the runtime primitive is still missing
+# at this frontier. A future implementation can also produce a checked image.
 for target in linux-x86_64 netbsd-x86_64; do
   before="$out/file-baseline-$target.tsv"
   after="$out/file-candidate-$target.tsv"
   if ! grep -F $'result\tREJECTED\tunsupported_one_step_expression\t[__]' "$before"; then
     echo "Unexpected baseline file frontier: $target" >&2; status=1
   fi
-  if ! grep -E '^result[[:space:]]+(REJECTED|COMPILED_NOT_RUN)' "$after" ||
-     grep -E '^result[[:space:]]+REJECTED[[:space:]]+(under_application|closure_application|unknown_closure_target|partial_application_arity|observable_erased_value|unsupported_one_step_expression[[:space:]]+\[__\])' "$after"; then
-    echo "File closure frontier not advanced: $target" >&2; status=1
+  if ! grep -Fx $'result\tREJECTED\trecursive_call\tBinaryFilePrefix.main -> {{csegen:13}:0} -> System.{getArgs:17} -> Prelude.Types.rangeFromTo -> Prelude.Types.takeUntil -> Prelude.Types.takeUntil' "$after" &&
+     ! grep -q $'^result\tCOMPILED_NOT_RUN\t' "$after"; then
+    echo "Unexpected file frontier after dictionary application: $target" >&2; status=1
   fi
 done
 # Mutate the actual checked direct artifact, recompute its body digest, and
@@ -142,7 +151,8 @@ for i, line in enumerate(body):
         body[i], count = re.subn(r"Prelude\.IO\.prim__putChar\(v[0-9]+,",
                                  "Prelude.IO.prim__putChar([__],", line, count=1)
         changed = count == 1
-assert changed, "direct fixture must contain a native putChar call"
+if not changed:
+    raise SystemExit("direct fixture must contain a native putChar call")
 rows[begin+1:end] = body
 rows[5] = "body_sha256\t" + hashlib.sha256((BODY_HEADER + "\n" + "\n".join(body) + "\n").encode()).hexdigest()
 mutant = ("\n".join(rows) + "\n").encode()
@@ -150,7 +160,8 @@ mutant = ("\n".join(rows) + "\n").encode()
 try:
     compile_checked_artifact(parse_checked_artifact_bytes(mutant))
 except UnsupportedError as error:
-    assert error.code == "observable_erased_value", error
+    if error.code != "observable_erased_value":
+        raise SystemExit(f"expected observable_erased_value, observed {error}")
     (out / "negative-erased-character.tsv").write_text("REJECTED\t" + str(error) + "\n")
 else:
     raise AssertionError("observable erased character accepted")

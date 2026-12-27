@@ -26,7 +26,7 @@ except ModuleNotFoundError:  # direct `python backend/idric_x86.py ...`
 ARTIFACT_HEADER = "EDRIC_ONE_STEP\t1"
 BODY_HEADER = "EDRIC_ONE_STEP_BODY\t1"
 RECEIPT_HEADER = "IDRIC_X86_EXECUTION\t1"
-BACKEND_REPOSITORY = "isomorphisms/idric-x86-aggressive-backend"
+BACKEND_REPOSITORY = "fuego-ironworks/idric-x86-aggressive-backend"
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 GIT_HEAD = re.compile(r"[0-9a-f]{40}\Z")
 VARIABLE = re.compile(r"v([0-9]+)\Z")
@@ -76,6 +76,39 @@ class CheckedArtifact:
 
 class Expr:
     pass
+
+
+@dataclass(frozen=True)
+class ArgumentCount(Expr):
+    pass
+
+
+@dataclass(frozen=True)
+class ArgumentAt(Expr):
+    index: Expr
+
+
+@dataclass(frozen=True)
+class ArgumentEquals(Expr):
+    address: Var
+    literal: bytes
+
+
+@dataclass(frozen=True)
+class TextLiteral(Expr):
+    data: bytes
+
+
+# Match the complete compiler-owned foreign declaration, including its ABI.
+# A user declaration of the same binding may have a different qualified name.
+ARGUMENT_COUNT_FFI = ('Foreign call ["scheme:blodwen-arg-count", '
+                      '"C:idris2_getArgCount, libidris2_support, idris_support.h", '
+                      '"node:lambda:() => process.argv.length - 1"] [%World] -> IORes Int')
+ARGUMENT_AT_FFI = ('Foreign call ["scheme:blodwen-arg", '
+                   '"C:idris2_getArg, libidris2_support, idris_support.h", '
+                   '"node:lambda:n => process.argv[n + 1]"] [Int, %World] -> IORes String')
+PUT_CHAR_FFI = ('Foreign call ["C:putchar,libc 6", "node:lambda:x=>process.stdout.write(x)", '
+                '"browser:lambda:x=>console.log(x)"] [Char, %World] -> IORes Unit')
 
 
 @dataclass(frozen=True)
@@ -129,6 +162,20 @@ class Apply(Expr):
 class ConstCase(Expr):
     scrutinee: Expr
     alternatives: tuple[tuple[int, Expr], ...]
+    default: Expr | None
+
+
+@dataclass(frozen=True)
+class ConstructorArm:
+    name: str
+    fields: tuple[int, ...]
+    body: Expr
+
+
+@dataclass(frozen=True)
+class ConstructorCase(Expr):
+    scrutinee: Expr
+    alternatives: tuple[ConstructorArm, ...]
     default: Expr | None
 
 
@@ -329,7 +376,7 @@ def parse_expression(source: str) -> Expr:
     while _outer_parentheses(text):
         text = text[1:-1].strip()
 
-    if text in {"[__]", "___"}:
+    if text in {"[__]", "___", "%MkWorld"}:
         return Erased()
     variable = VARIABLE.fullmatch(text)
     if variable:
@@ -339,6 +386,11 @@ def parse_expression(source: str) -> Expr:
         if not I64_MIN <= value <= I64_MAX:
             raise UnsupportedError("integer_out_of_range", text)
         return Literal(value)
+    if text.startswith('"'):
+        # Leave escaped ANF spellings to a future full string decoder.
+        if not re.fullmatch(r'"[^"\\\x00-\x1f]*"', text):
+            raise UnsupportedError("unsupported_string_literal", text)
+        return TextLiteral(text[1:-1].encode("utf-8"))
     if text.startswith("'"):
         try:
             value = ast.literal_eval(text)
@@ -381,8 +433,23 @@ def parse_expression(source: str) -> Expr:
             raise ArtifactError("malformed_case", text)
         scrutinee = parse_expression(text[6:marker_at])
         cases_text, default_text = _split_case_default(text[marker_at + len(marker):-2])
+        clauses = _split_top_level(cases_text, "| ")
+        if cases_text.startswith("%conalt "):
+            arms = []
+            for clause in clauses:
+                match = re.match(r"%conalt (.+?)\(([^()]*)\) => ", clause)
+                if match is None:
+                    raise ArtifactError("malformed_constructor_case", clause)
+                name, field_text = match.groups()
+                fields = field_text.split(", ") if field_text else []
+                if any(not VARIABLE.fullmatch(field) for field in fields) or len(set(fields)) != len(fields):
+                    raise ArtifactError("malformed_constructor_fields", clause)
+                arms.append(ConstructorArm(name, tuple(int(field[1:]) for field in fields),
+                                           parse_expression(clause[match.end():])))
+            default = None if default_text is None else parse_expression(default_text)
+            return ConstructorCase(scrutinee, tuple(arms), default)
         alternatives: list[tuple[int, Expr]] = []
-        for alternative in _split_top_level(cases_text, "| "):
+        for alternative in clauses:
             match = re.match(r"%constalt\((-?[0-9]+)\) => ", alternative)
             if not match:
                 raise UnsupportedError("unsupported_case_alternative", alternative)
@@ -468,11 +535,30 @@ def _let_variables(expression: Expr) -> set[int]:
 class KnownClosure:
     target: str
     missing: int
-    captured: tuple[Var | Literal | Erased | KnownClosure, ...]
+    captured: tuple[KnownValue, ...]
 
 
-KnownValue = Var | Literal | Erased | KnownClosure
+@dataclass(frozen=True)
+class KnownConstructor:
+    name: str
+    fields: tuple[KnownValue, ...]
+
+
+@dataclass(frozen=True)
+class KnownArgument:
+    address: Var
+
+
 Binding = tuple[int, Expr]
+
+
+@dataclass(frozen=True)
+class ConstructorChoice:
+    scrutinee: Var | Literal
+    arms: tuple[tuple[int | None, tuple[Binding, ...], KnownConstructor | ConstructorChoice], ...]
+
+
+KnownValue = Var | Literal | Erased | KnownClosure | KnownConstructor | KnownArgument | TextLiteral | ConstructorChoice
 
 
 class KnownClosureSpecializer:
@@ -485,11 +571,19 @@ class KnownClosureSpecializer:
     supported by this deliberately small route.
     """
 
-    def __init__(self, functions: Mapping[str, FunctionDef], entry: str):
+    def __init__(self, functions: Mapping[str, FunctionDef], entry: str,
+                 constructors: Mapping[str, int] | None = None,
+                 argument_primitives: Mapping[str, str] | None = None,
+                 *, put_char_declaration: str | None = None):
         self.functions = functions
+        self.constructors = {} if constructors is None else constructors
+        self.argument_primitives = argument_primitives or {}
+        self.put_char_declaration = put_char_declaration
         self.entry = entry
         self.next_variable = max(functions[entry].arguments, default=-1) + 1
-        self.world = Var(functions[entry].arguments[0])
+        arguments = functions[entry].arguments
+        # Used only as putChar's unused native-world operand.
+        self.world = Var(arguments[0]) if arguments else Literal(0)
         self.active: list[str] = []
         self.rows: list[PlanRow] = []
         self.changed = False
@@ -500,13 +594,17 @@ class KnownClosureSpecializer:
     def scalar(value: KnownValue, where: str) -> Var | Literal:
         if isinstance(value, Erased):
             raise UnsupportedError("observable_erased_value", where)
+        if isinstance(value, (KnownArgument, TextLiteral)):
+            raise UnsupportedError("string_as_scalar", where)
+        if isinstance(value, (KnownConstructor, ConstructorChoice)):
+            raise UnsupportedError("observable_constructor", where)
         if not isinstance(value, (Var, Literal)):
             raise UnsupportedError("observable_closure_value", where)
         return value
 
     @staticmethod
     def require_atoms(arguments: Sequence[Expr], where: str) -> None:
-        if any(not isinstance(argument, (Var, Literal, Erased)) for argument in arguments):
+        if any(not isinstance(argument, (Var, Literal, Erased, TextLiteral)) for argument in arguments):
             raise UnsupportedError("non_atomic_operand", where)
 
     def bind(self, bindings: list[Binding], expression: Expr) -> Var:
@@ -521,9 +619,21 @@ class KnownClosureSpecializer:
             result = Let(number, value, result)
         return result
 
+    def check_constructor(self, name: str, count: int) -> None:
+        if name not in self.constructors:
+            raise UnsupportedError("unsupported_constructor", name)
+        if self.constructors[name] != count:
+            raise ArtifactError("constructor_arity", f"{name}: expected {self.constructors[name]}, got {count}")
+
     def arity(self, target: str) -> int:
+        # Both direct calls and partial applications pass this check. A
+        # familiar name alone cannot justify emitting a write syscall.
         if target == "Prelude.IO.prim__putChar":
+            if self.put_char_declaration != PUT_CHAR_FFI:
+                raise UnsupportedError("unsupported_putchar_declaration", target)
             return 2
+        if target in self.argument_primitives:
+            return 1 if self.argument_primitives[target] == ARGUMENT_COUNT_FFI else 2
         if target not in self.functions:
             if target.startswith("%con "):
                 raise UnsupportedError("unsupported_constructor", target)
@@ -532,15 +642,34 @@ class KnownClosureSpecializer:
 
     def call(self, target: str, arguments: tuple[KnownValue, ...],
              bindings: list[Binding]) -> KnownValue:
+        if target.startswith("%con "):
+            name = target[5:]
+            self.check_constructor(name, len(arguments))
+            self.changed = True
+            self.rows.append(PlanRow(self.active[-1], name, "known_constructor", f"fields={len(arguments)}"))
+            return KnownConstructor(name, arguments)
         arity = self.arity(target)
         if len(arguments) != arity:
             code = "putchar_arity" if target == "Prelude.IO.prim__putChar" else "call_arity"
             raise ArtifactError(code, f"{target}: {len(arguments)} vs {arity}")
+        if target in self.argument_primitives:
+            if not isinstance(arguments[-1], (Erased, Literal, Var)):
+                raise UnsupportedError("invalid_world_argument", target)
+            self.changed = True
+            self.rows.append(PlanRow(self.active[-1], target, "process_argument", "original process stack"))
+            if self.argument_primitives[target] == ARGUMENT_COUNT_FFI:
+                return self.bind(bindings, ArgumentCount())
+            index = self.scalar(arguments[0], target + " index")
+            return KnownArgument(self.bind(bindings, ArgumentAt(index)))
         if target == "Prelude.IO.prim__putChar":
             byte = self.scalar(arguments[0], target + " character")
             # The world slot is not observable by this particular native
             # primitive. Erased arguments are never replaced by zero as data.
             world = arguments[1]
+            if isinstance(world, (KnownArgument, TextLiteral)):
+                raise UnsupportedError("invalid_world_argument", target)
+            if isinstance(world, (KnownConstructor, ConstructorChoice)):
+                raise UnsupportedError("observable_constructor", target + " world")
             if isinstance(world, KnownClosure):
                 raise UnsupportedError("observable_closure_value", target + " world")
             return self.bind(bindings, Call(target, (byte, self.world)))
@@ -559,11 +688,17 @@ class KnownClosureSpecializer:
         finally:
             self.active.pop()
 
-    def evaluate(self, expression: Expr, environment: Mapping[int, KnownValue],
-                 bindings: list[Binding], where: str) -> KnownValue:
-        self.budget -= 1
+    def charge(self, where: str, cost: int = 1) -> None:
+        self.budget -= cost
         if self.budget < 0:
             raise UnsupportedError("specialization_budget", where)
+
+    def evaluate(self, expression: Expr, environment: Mapping[int, KnownValue],
+                 bindings: list[Binding], where: str) -> KnownValue:
+        self.charge(where)
+        if isinstance(expression, TextLiteral):
+            self.changed = True
+            return expression
         if isinstance(expression, Literal):
             return expression
         if isinstance(expression, Erased):
@@ -575,14 +710,22 @@ class KnownClosureSpecializer:
             return environment[expression.number]
         if isinstance(expression, Let):
             value = self.evaluate(expression.value, environment, bindings, where)
+            if isinstance(value, ConstructorChoice):
+                return self.continue_choice(expression, value, environment, bindings, where)
             extended = dict(environment)
             extended[expression.variable] = value
             return self.evaluate(expression.body, extended, bindings, where)
         if isinstance(expression, Operation):
             self.require_atoms(expression.arguments, expression.name)
-            arguments = tuple(self.scalar(self.evaluate(item, environment, bindings, where),
-                                          where + " " + expression.name)
-                              for item in expression.arguments)
+            values = tuple(self.evaluate(item, environment, bindings, where) for item in expression.arguments)
+            if expression.name == "==String" and len(values) == 2:
+                left, right = values
+                if isinstance(left, TextLiteral):
+                    left, right = right, left
+                if not isinstance(left, KnownArgument) or not isinstance(right, TextLiteral):
+                    raise UnsupportedError("unsupported_string_comparison", where)
+                return self.bind(bindings, ArgumentEquals(left.address, right.data))
+            arguments = tuple(self.scalar(value, where + " " + expression.name) for value in values)
             return self.bind(bindings, Operation(expression.name, arguments))
         if isinstance(expression, Call):
             self.require_atoms(expression.arguments, expression.name)
@@ -621,6 +764,28 @@ class KnownClosureSpecializer:
             self.rows.append(PlanRow(where, closure.target, "closure_saturated",
                                      "exact named body; ordered arguments"))
             return self.call(closure.target, captured, bindings)
+        if isinstance(expression, ConstructorCase):
+            self.require_atoms((expression.scrutinee,), where + " constructor case")
+            value = self.evaluate(expression.scrutinee, environment, bindings, where)
+            if not isinstance(value, KnownConstructor):
+                raise UnsupportedError("unknown_constructor_scrutinee", where)
+            by_name = {}
+            for arm in expression.alternatives:
+                self.check_constructor(arm.name, len(arm.fields))
+                if arm.name in by_name:
+                    raise ArtifactError("duplicate_constructor_arm", arm.name)
+                by_name[arm.name] = arm
+            self.changed = True
+            if value.name in by_name:
+                arm = by_name[value.name]
+                bound = dict(environment)
+                bound.update(zip(arm.fields, value.fields))
+                self.rows.append(PlanRow(where, value.name, "constructor_match", f"fields={len(arm.fields)}"))
+                return self.evaluate(arm.body, bound, bindings, where)
+            if expression.default is None:
+                raise UnsupportedError("unmatched_constructor", value.name)
+            self.rows.append(PlanRow(where, value.name, "constructor_default", "known nonmatching alternative"))
+            return self.evaluate(expression.default, environment, bindings, where)
         if isinstance(expression, ConstCase):
             self.require_atoms((expression.scrutinee,), where + " case")
             scrutinee = self.scalar(self.evaluate(expression.scrutinee, environment, bindings, where),
@@ -634,28 +799,63 @@ class KnownClosureSpecializer:
                 branches.append((None, branch, self.evaluate(expression.default, environment, branch, where)))
             if not branches:
                 raise ArtifactError("empty_case", where)
-            erased = all(isinstance(value, Erased) for _, _, value in branches)
-            if any(isinstance(value, KnownClosure) for _, _, value in branches):
-                raise UnsupportedError("closure_case_result", where)
-            if not erased and any(isinstance(value, Erased) for _, _, value in branches):
-                raise UnsupportedError("incompatible_case_result", where)
-            if erased:
-                self.changed = True
-            alternatives: list[tuple[int, Expr]] = []
-            default = None
-            for constant, branch, value in branches:
-                lowered = self.finish(branch, Literal(0) if erased else self.scalar(value, where))
-                if constant is None:
-                    default = lowered
-                else:
-                    alternatives.append((constant, lowered))
-            joined = self.bind(bindings, ConstCase(scrutinee, tuple(alternatives), default))
-            return Erased() if erased else joined
+            return self.join_case(scrutinee, branches, bindings, where)
         raise AssertionError(type(expression))
+
+    def continue_choice(self, expression: Let, value: ConstructorChoice,
+                        environment: Mapping[int, KnownValue], bindings: list[Binding],
+                        where: str) -> KnownValue:
+        # A constructor carries a shape, not a scalar branch result. Specialize
+        # the continuation inside each arm, after that arm's effects. The emitted
+        # runtime case executes only one continuation. Charge the same budget
+        # for every revisited arm and copied binding, even on nested choices.
+        branches = []
+        for constant, prefix, constructor in value.arms:
+            self.charge(where, 1 + len(prefix))
+            branch = list(prefix)
+            if isinstance(constructor, ConstructorChoice):
+                result = self.continue_choice(expression, constructor, environment, branch, where)
+            else:
+                extended = dict(environment)
+                extended[expression.variable] = constructor
+                result = self.evaluate(expression.body, extended, branch, where)
+            branches.append((constant, branch, result))
+        return self.join_case(value.scrutinee, branches, bindings, where)
+
+    def join_case(self, scrutinee: Var | Literal,
+                  branches: list[tuple[int | None, list[Binding], KnownValue]],
+                  bindings: list[Binding], where: str) -> KnownValue:
+        if all(isinstance(result, (KnownConstructor, ConstructorChoice))
+               for _, _, result in branches):
+            self.changed = True
+            self.rows.append(PlanRow(where, "case", "constructor_choice", f"arms={len(branches)}"))
+            return ConstructorChoice(scrutinee, tuple(
+                (constant, tuple(branch), result) for constant, branch, result in branches))
+        erased = all(isinstance(value, Erased) for _, _, value in branches)
+        if any(isinstance(value, KnownClosure) for _, _, value in branches):
+            raise UnsupportedError("closure_case_result", where)
+        if not erased and any(isinstance(value, Erased) for _, _, value in branches):
+            raise UnsupportedError("incompatible_case_result", where)
+        if erased:
+            self.changed = True
+        alternatives: list[tuple[int, Expr]] = []
+        default = None
+        for constant, branch, value in branches:
+            lowered = self.finish(branch, Literal(0) if erased else self.scalar(value, where))
+            if constant is None:
+                default = lowered
+            else:
+                alternatives.append((constant, lowered))
+        joined = self.bind(bindings, ConstCase(scrutinee, tuple(alternatives), default))
+        return Erased() if erased else joined
 
     def run(self) -> tuple[Expr, tuple[PlanRow, ...]] | None:
         bindings: list[Binding] = []
-        result = self.call(self.entry, (Erased(),), bindings)
+        result = self.call(self.entry, tuple(Erased() for _ in self.functions[self.entry].arguments), bindings)
+        if isinstance(result, (KnownArgument, TextLiteral)):
+            raise UnsupportedError("escaping_string", self.entry)
+        if isinstance(result, (KnownConstructor, ConstructorChoice)):
+            raise UnsupportedError("escaping_constructor", self.entry)
         if isinstance(result, KnownClosure):
             raise UnsupportedError("escaping_closure", self.entry)
         if isinstance(result, Erased):
@@ -668,12 +868,21 @@ class KnownClosureSpecializer:
         return expression, tuple(self.rows)
 
 
+@dataclass(frozen=True)
+class IntRange:
+    low: int
+    high: int
+
+
+# None denotes a typed argv string address. Only a string operation may use it.
+ProofValue = IntRange | None
+
+
 class ExactRangeProof:
     """Prove the deliberately bounded scalar route before emitting machine code.
 
-    The proof evaluates compiler expressions only to establish that every
-    reachable scalar stays in signed i64 and every putChar observation is one
-    byte.  Lowering still emits the original arithmetic, comparisons, branches,
+    The proof tracks intervals, including exact constants, to establish that
+    every reachable scalar fits signed i64 and each putChar fits one byte.  Lowering still emits the original arithmetic, comparisons, branches,
     and calls; no proved result is substituted into the executable.
     """
 
@@ -682,14 +891,32 @@ class ExactRangeProof:
         self.active: list[str] = []
 
     @staticmethod
-    def bounded(value: int, where: str) -> int:
-        if not I64_MIN <= value <= I64_MAX:
-            raise UnsupportedError("unproved_integer_range", f"{where}: {value}")
+    def bounded(low: int, high: int, where: str) -> IntRange:
+        if low < I64_MIN or high > I64_MAX:
+            raise UnsupportedError("unproved_integer_range", f"{where}: [{low}, {high}]")
+        return IntRange(low, high)
+
+    @staticmethod
+    def scalar(value: ProofValue, where: str) -> IntRange:
+        if value is None:
+            raise UnsupportedError("string_as_scalar", where)
         return value
 
-    def expression(self, expression: Expr, environment: Mapping[int, int], where: str) -> int:
+    def expression(self, expression: Expr, environment: Mapping[int, ProofValue], where: str) -> ProofValue:
+        def scalar(item: Expr) -> IntRange:
+            return self.scalar(self.expression(item, environment, where), where)
+
         if isinstance(expression, Literal):
-            return self.bounded(expression.value, where)
+            return self.bounded(expression.value, expression.value, where)
+        if isinstance(expression, ArgumentCount):
+            return IntRange(0, I64_MAX)
+        if isinstance(expression, ArgumentAt):
+            scalar(expression.index)
+            return None  # Index bounds are checked at the actual use.
+        if isinstance(expression, ArgumentEquals):
+            if self.expression(expression.address, environment, where) is not None:
+                raise UnsupportedError("expected_argument_string", where)
+            return IntRange(0, 1)
         if isinstance(expression, Var):
             if expression.number not in environment:
                 raise UnsupportedError("unproved_runtime_value", f"{where}: v{expression.number}")
@@ -700,55 +927,58 @@ class ExactRangeProof:
             extended[expression.variable] = value
             return self.expression(expression.body, extended, where)
         if isinstance(expression, Operation):
-            arguments = [self.expression(item, environment, where)
-                         for item in expression.arguments]
-            if expression.name in {"cast-Integer-Int"} and len(arguments) == 1:
-                return self.bounded(arguments[0], where)
+            arguments = [scalar(item) for item in expression.arguments]
+            if expression.name == "cast-Integer-Int" and len(arguments) == 1:
+                return arguments[0]
             if expression.name in {"cast-Int-Char", "cast-Integer-Char"} and len(arguments) == 1:
                 value = arguments[0]
-                if not 0 <= value <= 255:
+                if value.low < 0 or value.high > 255:
                     raise UnsupportedError("putchar_not_one_byte", f"{where}: {value}")
                 return value
-            arithmetic = {
-                "+Int": lambda left, right: left + right,
-                "+Integer": lambda left, right: left + right,
-                "-Int": lambda left, right: left - right,
-                "-Integer": lambda left, right: left - right,
-                "*Int": lambda left, right: left * right,
-                "*Integer": lambda left, right: left * right,
-            }
-            if expression.name in arithmetic and len(arguments) == 2:
-                return self.bounded(arithmetic[expression.name](*arguments), where)
-            comparisons = {"<Int", "<Integer", "<=Int", "<=Integer", "==Int", "==Integer"}
-            if expression.name in comparisons and len(arguments) == 2:
+            if len(arguments) == 2:
                 left, right = arguments
-                if expression.name.startswith("<Integer") or expression.name.startswith("<Int"):
-                    return int(left < right)
-                if expression.name.startswith("<="):
-                    return int(left <= right)
-                return int(left == right)
+                if expression.name in {"+Int", "+Integer"}:
+                    return self.bounded(left.low + right.low, left.high + right.high, where)
+                if expression.name in {"-Int", "-Integer"}:
+                    return self.bounded(left.low - right.high, left.high - right.low, where)
+                if expression.name in {"*Int", "*Integer"}:
+                    products = [x * y for x in (left.low, left.high) for y in (right.low, right.high)]
+                    return self.bounded(min(products), max(products), where)
+                if expression.name in {"<Int", "<Integer"}:
+                    return IntRange(int(left.high < right.low), int(left.low < right.high))
+                if expression.name in {"<=Int", "<=Integer"}:
+                    return IntRange(int(left.high <= right.low), int(left.low <= right.high))
+                if expression.name in {"==Int", "==Integer"}:
+                    equal = left.low == left.high == right.low == right.high
+                    overlap = left.low <= right.high and right.low <= left.high
+                    return IntRange(int(equal), int(overlap))
             raise UnsupportedError("unsupported_operation", expression.name)
         if isinstance(expression, Call):
-            arguments = [self.expression(item, environment, where)
-                         for item in expression.arguments]
+            arguments = [self.expression(item, environment, where) for item in expression.arguments]
             if expression.name == "Prelude.IO.prim__putChar":
                 if len(arguments) != 2:
                     raise ArtifactError("putchar_arity", str(len(arguments)))
-                if not 0 <= arguments[0] <= 255:
-                    raise UnsupportedError("putchar_not_one_byte", f"{where}: {arguments[0]}")
-                return 0
+                byte = self.scalar(arguments[0], where)
+                if byte.low < 0 or byte.high > 255:
+                    raise UnsupportedError("putchar_not_one_byte", f"{where}: {byte}")
+                return IntRange(0, 0)
             return self.call(expression.name, arguments)
         if isinstance(expression, ConstCase):
-            scrutinee = self.expression(expression.scrutinee, environment, where)
+            test = scalar(expression.scrutinee)
+            covered = set()
+            results = []
             for constant, alternative in expression.alternatives:
-                if scrutinee == constant:
-                    return self.expression(alternative, environment, where)
-            if expression.default is None:
-                raise UnsupportedError("unreachable_case_reached", f"{where}: {scrutinee}")
-            return self.expression(expression.default, environment, where)
+                if test.low <= constant <= test.high and constant not in covered:
+                    covered.add(constant)
+                    results.append(scalar(alternative))
+            if len(covered) < test.high - test.low + 1:
+                if expression.default is None:
+                    raise UnsupportedError("unreachable_case_reached", f"{where}: {test}")
+                results.append(scalar(expression.default))
+            return IntRange(min(v.low for v in results), max(v.high for v in results))
         raise AssertionError(type(expression))
 
-    def call(self, name: str, arguments: Sequence[int]) -> int:
+    def call(self, name: str, arguments: Sequence[ProofValue]) -> ProofValue:
         if name not in self.functions:
             raise UnsupportedError("unsupported_call", name)
         function = self.functions[name]
@@ -766,9 +996,7 @@ class ExactRangeProof:
 
     def check(self, entry: str) -> None:
         function = self.functions[entry]
-        if len(function.arguments) != 1:
-            raise UnsupportedError("entry_arity", f"{entry}: expected erased world argument")
-        self.call(entry, [0])
+        self.call(entry, [IntRange(0, 0)] * len(function.arguments))
 
 
 class Assembler:
@@ -909,6 +1137,8 @@ class Lowerer:
         self.case_number = 0
         self.write_count = 0
         self.needs_write_failure = False
+        self.needs_argument_failure = False
+        self.argument_literals: dict[bytes, str] = {}
 
     @staticmethod
     def require_atoms(arguments: Sequence[Expr], where: str) -> None:
@@ -948,6 +1178,41 @@ class Lowerer:
 
     def emit_expression(self, frame: Frame, expression: Expr) -> None:
         function = frame.function.name
+        if isinstance(expression, ArgumentCount):
+            self.assembler.emit(b"\x49\x8b\x04\x24", "mov rax, [r12] ; argc")
+            return
+        if isinstance(expression, ArgumentAt):
+            self.load(frame, expression.index)
+            self.assembler.emit(b"\x49\x3b\x04\x24", "cmp rax, [r12] ; unsigned index against argc")
+            self.assembler.rel32(b"\x0f\x83", "process:invalid_argument", "jae process:invalid_argument")
+            self.needs_argument_failure = True
+            self.assembler.emit(b"\x49\x8b\x44\xc4\x08", "mov rax, [r12 + rax*8 + 8] ; argv[index]")
+            return
+        if isinstance(expression, ArgumentEquals):
+            self.load(frame, expression.address)
+            number = self.case_number
+            self.case_number += 1
+            unequal, done = f"string:{number}:different", f"string:{number}:done"
+            literal_label = self.argument_literals.setdefault(
+                expression.literal, f"argument:literal:{len(self.argument_literals)}")
+            loop, equal = f"string:{number}:compare", f"string:{number}:equal"
+            self.assembler.rel32(b"\x4c\x8d\x1d", literal_label, f"lea r11, [rip + {literal_label}]")
+            self.assembler.label(loop)
+            self.assembler.emit(b"\x8a\x10", "mov dl, [rax]")
+            self.assembler.emit(b"\x41\x3a\x13", "cmp dl, [r11]")
+            self.assembler.rel32(b"\x0f\x85", unequal, f"jne {unequal}")
+            self.assembler.emit(b"\x84\xd2", "test dl, dl ; both strings terminated")
+            self.assembler.rel32(b"\x0f\x84", equal, f"je {equal}")
+            self.assembler.emit(b"\x48\xff\xc0", "inc rax")
+            self.assembler.emit(b"\x49\xff\xc3", "inc r11")
+            self.assembler.rel32(b"\xe9", loop, f"jmp {loop}")
+            self.assembler.label(equal)
+            self.assembler.emit(_mov_immediate(RAX, 1), "mov rax, 1 ; equal")
+            self.assembler.rel32(b"\xe9", done, f"jmp {done}")
+            self.assembler.label(unequal)
+            self.assembler.emit(_xor_register(RAX), "xor rax, rax ; different")
+            self.assembler.label(done)
+            return
         if isinstance(expression, (Var, Literal)):
             self.load(frame, expression)
             return
@@ -1093,6 +1358,10 @@ class Lowerer:
         frame = self.frame(function, entry=entry)
         self.compiled.add(name)
         self.assembler.label("_start" if entry else f"function:{name}")
+        if entry and any(row.realization == "process_argument" for row in function.specialization_rows):
+            # The kernel's original stack owns argc and argv for the lifetime of the process.
+            # r12 is reserved here and is preserved across our helpers and syscalls.
+            self.assembler.emit(_mov_register(12, RSP), "mov r12, rsp ; save initial process stack")
         self.assembler.emit(_stack_adjust(True, frame.size),
                             f"sub rsp, {frame.size} ; aligned frame for {name}")
         if len(function.arguments) > len(ARGUMENT_REGISTERS) and not entry:
@@ -1125,6 +1394,12 @@ class Lowerer:
             self.emit_function(self.pending.pop(0), entry=False)
         if self.write_count == 0:
             raise UnsupportedError("no_observable_output", "supported baseline requires checked putChar")
+        if self.needs_argument_failure:
+            self.assembler.label("process:invalid_argument")
+            self.assembler.emit(_mov_immediate(RDI, 2), "mov rdi, 2 ; argument index out of bounds")
+            exit_number = 1 if self.target == "netbsd-x86_64" else 60
+            self.assembler.emit(_mov_immediate(RAX, exit_number), f"mov rax, {exit_number} ; SYS_exit")
+            self.assembler.emit(b"\x0f\x05", "syscall ; exit after invalid argument index")
         if self.needs_write_failure:
             self.assembler.label("process:write_failure")
             self.assembler.emit(_mov_immediate(RDI, 1), "mov rdi, 1 ; write failure status")
@@ -1132,6 +1407,9 @@ class Lowerer:
             self.assembler.emit(_mov_immediate(RAX, exit_number),
                                 f"mov rax, {exit_number} ; SYS_exit")
             self.assembler.emit(b"\x0f\x05", "syscall ; exit after write failure")
+        for literal, label in self.argument_literals.items():
+            self.assembler.label(label)
+            self.assembler.emit(literal + b"\0", f"UTF-8 string literal, {len(literal)} bytes and NUL")
         machine, instruction_listing = self.assembler.finish()
         selected = tuple(self.functions[name] for name in sorted(self.compiled))
         plan = ScalarPlan(self.artifact, entry, selected, tuple(self.rows))
@@ -1142,9 +1420,26 @@ class Lowerer:
 def make_scalar_plan(artifact: CheckedArtifact) -> tuple[dict[str, FunctionDef], str]:
     functions = parse_functions(artifact)
     entry = _main_name(functions)
-    if len(functions[entry].arguments) != 1:
+    if not functions[entry].arguments:
+        # A zero-argument main returns an IO action. The generated process
+        # entry supplies the world and applies that action through ordinary ANF.
+        wrapper = "{__mainExpression:0}"
+        if wrapper not in functions or functions[wrapper].arguments:
+            raise UnsupportedError("entry_arity", f"{entry}: missing zero-argument process entry")
+        entry = wrapper
+    elif len(functions[entry].arguments) != 1:
         raise UnsupportedError("entry_arity", f"{entry}: expected erased world argument")
-    specialized = KnownClosureSpecializer(functions, entry).run()
+    constructors: dict[str, int] = {}
+    for name, definition in artifact.definitions:
+        match = re.fullmatch(r"Constructor tag (?:Just [0-9]+|Nothing) arity ([0-9]+) newtype by Nothing", definition)
+        if match:
+            constructors[name] = int(match[1])
+    primitives = {name: definition for name, definition in artifact.definitions
+                  if definition in (ARGUMENT_COUNT_FFI, ARGUMENT_AT_FFI)}
+    specialized = KnownClosureSpecializer(
+        functions, entry, constructors, primitives,
+        put_char_declaration=dict(artifact.definitions).get("Prelude.IO.prim__putChar"),
+    ).run()
     if specialized is not None:
         expression, rows = specialized
         original = functions[entry]
@@ -1189,10 +1484,24 @@ def compile_artifact(artifact_path: Path, output_path: Path,
     return compiled
 
 
-def run_native(output_path: Path) -> subprocess.CompletedProcess[bytes]:
+class NativeRun(subprocess.CompletedProcess[bytes]):
+    def __init__(self, result: subprocess.CompletedProcess[bytes], elf_sha256: str):
+        super().__init__(result.args, result.returncode, result.stdout, result.stderr)
+        self.elf_sha256 = elf_sha256
+
+
+def run_native(output_path: Path, *, expected_elf: bytes | None = None) -> NativeRun:
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise UnsupportedError("native_host_required", f"{platform.system()} {platform.machine()}")
-    return subprocess.run([output_path], check=False, capture_output=True)
+    # A bare output name must never trigger a PATH search. Keep argv[0]
+    # distinct from the absolute path used to select the emitted image.
+    executable = output_path.absolute()
+    image = executable.read_bytes()
+    if expected_elf is not None and image != expected_elf:
+        raise ArtifactError("execution_image_mismatch", str(executable))
+    result = subprocess.run([output_path], executable=executable,
+                            check=False, capture_output=True)
+    return NativeRun(result, hashlib.sha256(image).hexdigest())
 
 
 def backend_head(repository_root: Path | None = None) -> str:
@@ -1205,9 +1514,11 @@ def backend_head(repository_root: Path | None = None) -> str:
     return value
 
 
-def render_execution_receipt(compiled: CompiledImage, run: subprocess.CompletedProcess[bytes],
+def render_execution_receipt(compiled: CompiledImage, run: NativeRun,
                              backend_revision: str,
                              expected_stdout: bytes | None = None) -> str:
+    if not isinstance(run, NativeRun) or run.elf_sha256 != hashlib.sha256(compiled.elf).hexdigest():
+        raise ArtifactError("execution_image_mismatch", "run does not identify the compiled ELF")
     artifact = compiled.plan.artifact
     if expected_stdout is None:
         semantic_status = "NOT_VERIFIED"
@@ -1235,7 +1546,7 @@ def render_execution_receipt(compiled: CompiledImage, run: subprocess.CompletedP
              f"compiler_head\tisomorphisms/Idric\t{artifact.compiler_head}",
              f"backend_head\t{BACKEND_REPOSITORY}\t{backend_revision}",
              f"artifact_sha256\t{artifact.sha256}",
-             f"elf_sha256\t{hashlib.sha256(compiled.elf).hexdigest()}",
+             f"elf_sha256\t{run.elf_sha256}",
              "target\tx86_64-linux-user",
              f"stdout_hex\t{run.stdout.hex()}",
              f"expected_stdout_hex\t{expected_stdout.hex() if expected_stdout is not None else 'NOT_VERIFIED'}",
@@ -1271,7 +1582,7 @@ def main() -> None:
                                else bytes.fromhex(arguments.expect_stdout_hex))
         except ValueError as error:
             parser.error(f"invalid --expect-stdout-hex: {error}")
-        run = run_native(arguments.output)
+        run = run_native(arguments.output, expected_elf=compiled.elf)
         receipt = render_execution_receipt(compiled, run, backend_head(), expected_stdout)
         arguments.run_receipt.parent.mkdir(parents=True, exist_ok=True)
         arguments.run_receipt.write_text(receipt)
