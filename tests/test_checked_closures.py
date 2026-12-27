@@ -6,7 +6,7 @@ import unittest
 
 from backend.idric_x86 import (
     Apply, ArtifactError, Call, ConstCase, Erased, FunctionDef, KnownClosureSpecializer,
-    Let, Literal, Operation, Partial, UnsupportedError, Var, parse_expression,
+    Let, Literal, Operation, Partial, PUT_CHAR_FFI, UnsupportedError, Var, parse_expression,
 )
 
 PUT = "Prelude.IO.prim__putChar"
@@ -16,12 +16,16 @@ class KnownClosureTests(unittest.TestCase):
     def specialize(self, body, *functions):
         main = FunctionDef("M.main", (0,), "", body)
         return KnownClosureSpecializer(
-            {function.name: function for function in (main, *functions)}, main.name
+            {function.name: function for function in (main, *functions)}, main.name,
+            put_char_declaration=PUT_CHAR_FFI,
         ).run()
 
     def with_constructors(self, body):
         main = FunctionDef("M.main", (0,), body)
-        return KnownClosureSpecializer({main.name: main}, main.name, {"M.Pair": 2, "M.Empty": 0}).run()
+        return KnownClosureSpecializer(
+            {main.name: main}, main.name, {"M.Pair": 2, "M.Empty": 0},
+            put_char_declaration=PUT_CHAR_FFI,
+        ).run()
 
     def test_known_constructor_fields_and_default(self):
         for constructed, expected, row in (

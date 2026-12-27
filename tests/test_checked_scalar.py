@@ -16,10 +16,19 @@ from backend.idric_x86 import (
     compile_checked_artifact,
     parse_checked_artifact_bytes,
     render_execution_receipt,
+    run_native,
 )
 
 
-def artifact_bytes(definitions: list[str], source: bytes = b"checked test-double source\n") -> bytes:
+PUT_CHAR_ROW = ('Prelude.IO.prim__putChar = Foreign call ["C:putchar,libc 6", '
+                '"node:lambda:x=>process.stdout.write(x)", "browser:lambda:x=>console.log(x)"] '
+                '[Char, %World] -> IORes Unit')
+
+
+def artifact_bytes(definitions: list[str], source: bytes = b"checked test-double source\n",
+                   *, with_prelude_output: bool = True) -> bytes:
+    if with_prelude_output:
+        definitions = [*definitions, PUT_CHAR_ROW]
     body = ("EDRIC_ONE_STEP_BODY\t1\n" + "\n".join(definitions) + "\n").encode()
     lines = [
         "EDRIC_ONE_STEP\t1",
@@ -42,6 +51,26 @@ def put_char_main(module: str, value: str) -> str:
 
 
 class CheckedScalarBackendTest(unittest.TestCase):
+    def test_reachable_output_requires_the_real_foreign_declaration(self):
+        for main in (put_char_main("M", "'A'"),
+                     "M.main = [0]: %let v1 = (<Prelude.IO.prim__putChar underapp 1>(65)) in (v1 @ (v0))"):
+            for target in ("linux-x86_64", "netbsd-x86_64"):
+                def lower(rows):
+                    raw = artifact_bytes(rows, with_prelude_output=False)
+                    return compile_checked_artifact(parse_checked_artifact_bytes(raw), target=target)
+
+                normal = lower([main, PUT_CHAR_ROW])
+                reordered = lower([PUT_CHAR_ROW, main, "Unused.value = [0]: 1"])
+                self.assertEqual(normal.elf, reordered.elf)
+                for replacement in ([], [PUT_CHAR_ROW.replace("C:putchar,", "C:other,")],
+                                    [PUT_CHAR_ROW.replace("[Char,", "[String,")],
+                                    [PUT_CHAR_ROW.replace("IORes Unit", "IORes Int")],
+                                    [PUT_CHAR_ROW.replace("Prelude.IO.", "Other.")],
+                                    ["Prelude.IO.prim__putChar = [0, 1]: 0"]):
+                    with self.subTest(main=main, target=target, replacement=replacement):
+                        with self.assertRaisesRegex(UnsupportedError, "unsupported_putchar_declaration"):
+                            lower([main, *replacement])
+
     def compile_and_run(self, definitions: list[str]) -> tuple[bytes, bytes, str]:
         artifact = parse_checked_artifact_bytes(artifact_bytes(definitions))
         compiled = compile_checked_artifact(artifact)
@@ -179,10 +208,19 @@ class CheckedScalarBackendTest(unittest.TestCase):
         self.assertEqual(first.elf, second.elf)
         self.assertEqual(first.listing, second.listing)
 
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "native direct ELF acceptance requires x86_64 Linux")
     def test_execution_receipt_only_passes_an_exact_observation(self) -> None:
         artifact = parse_checked_artifact_bytes(artifact_bytes([put_char_main("PrintX", "'X'")]))
         compiled = compile_checked_artifact(artifact)
-        run = subprocess.CompletedProcess(["print-x"], 0, b"X", b"")
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work) / "print-x"
+            output.write_bytes(compiled.elf)
+            output.chmod(0o755)
+            run = run_native(output, expected_elf=compiled.elf)
+        with self.assertRaisesRegex(ArtifactError, "execution_image_mismatch"):
+            unbound = subprocess.CompletedProcess(["print-x"], 0, b"X", b"")
+            render_execution_receipt(compiled, unbound, "1" * 40, b"X")
         verified = render_execution_receipt(compiled, run, "1" * 40, b"X")
         self.assertIn("backend_head\tfuego-ironworks/idric-x86-aggressive-backend\t" + "1" * 40, verified)
         mismatch = render_execution_receipt(compiled, run, "1" * 40, b"Y")

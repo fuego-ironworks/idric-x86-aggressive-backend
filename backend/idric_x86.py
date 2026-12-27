@@ -107,6 +107,8 @@ ARGUMENT_COUNT_FFI = ('Foreign call ["scheme:blodwen-arg-count", '
 ARGUMENT_AT_FFI = ('Foreign call ["scheme:blodwen-arg", '
                    '"C:idris2_getArg, libidris2_support, idris_support.h", '
                    '"node:lambda:n => process.argv[n + 1]"] [Int, %World] -> IORes String')
+PUT_CHAR_FFI = ('Foreign call ["C:putchar,libc 6", "node:lambda:x=>process.stdout.write(x)", '
+                '"browser:lambda:x=>console.log(x)"] [Char, %World] -> IORes Unit')
 
 
 @dataclass(frozen=True)
@@ -571,10 +573,12 @@ class KnownClosureSpecializer:
 
     def __init__(self, functions: Mapping[str, FunctionDef], entry: str,
                  constructors: Mapping[str, int] | None = None,
-                 argument_primitives: Mapping[str, str] | None = None):
+                 argument_primitives: Mapping[str, str] | None = None,
+                 *, put_char_declaration: str | None = None):
         self.functions = functions
         self.constructors = {} if constructors is None else constructors
         self.argument_primitives = argument_primitives or {}
+        self.put_char_declaration = put_char_declaration
         self.entry = entry
         self.next_variable = max(functions[entry].arguments, default=-1) + 1
         arguments = functions[entry].arguments
@@ -622,10 +626,14 @@ class KnownClosureSpecializer:
             raise ArtifactError("constructor_arity", f"{name}: expected {self.constructors[name]}, got {count}")
 
     def arity(self, target: str) -> int:
+        # Both direct calls and partial applications pass this check. A
+        # familiar name alone cannot justify emitting a write syscall.
+        if target == "Prelude.IO.prim__putChar":
+            if self.put_char_declaration != PUT_CHAR_FFI:
+                raise UnsupportedError("unsupported_putchar_declaration", target)
+            return 2
         if target in self.argument_primitives:
             return 1 if self.argument_primitives[target] == ARGUMENT_COUNT_FFI else 2
-        if target == "Prelude.IO.prim__putChar":
-            return 2
         if target not in self.functions:
             if target.startswith("%con "):
                 raise UnsupportedError("unsupported_constructor", target)
@@ -1428,7 +1436,10 @@ def make_scalar_plan(artifact: CheckedArtifact) -> tuple[dict[str, FunctionDef],
             constructors[name] = int(match[1])
     primitives = {name: definition for name, definition in artifact.definitions
                   if definition in (ARGUMENT_COUNT_FFI, ARGUMENT_AT_FFI)}
-    specialized = KnownClosureSpecializer(functions, entry, constructors, primitives).run()
+    specialized = KnownClosureSpecializer(
+        functions, entry, constructors, primitives,
+        put_char_declaration=dict(artifact.definitions).get("Prelude.IO.prim__putChar"),
+    ).run()
     if specialized is not None:
         expression, rows = specialized
         original = functions[entry]
@@ -1473,10 +1484,24 @@ def compile_artifact(artifact_path: Path, output_path: Path,
     return compiled
 
 
-def run_native(output_path: Path) -> subprocess.CompletedProcess[bytes]:
+class NativeRun(subprocess.CompletedProcess[bytes]):
+    def __init__(self, result: subprocess.CompletedProcess[bytes], elf_sha256: str):
+        super().__init__(result.args, result.returncode, result.stdout, result.stderr)
+        self.elf_sha256 = elf_sha256
+
+
+def run_native(output_path: Path, *, expected_elf: bytes | None = None) -> NativeRun:
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise UnsupportedError("native_host_required", f"{platform.system()} {platform.machine()}")
-    return subprocess.run([output_path], check=False, capture_output=True)
+    # A bare output name must never trigger a PATH search. Keep argv[0]
+    # distinct from the absolute path used to select the emitted image.
+    executable = output_path.absolute()
+    image = executable.read_bytes()
+    if expected_elf is not None and image != expected_elf:
+        raise ArtifactError("execution_image_mismatch", str(executable))
+    result = subprocess.run([output_path], executable=executable,
+                            check=False, capture_output=True)
+    return NativeRun(result, hashlib.sha256(image).hexdigest())
 
 
 def backend_head(repository_root: Path | None = None) -> str:
@@ -1489,9 +1514,11 @@ def backend_head(repository_root: Path | None = None) -> str:
     return value
 
 
-def render_execution_receipt(compiled: CompiledImage, run: subprocess.CompletedProcess[bytes],
+def render_execution_receipt(compiled: CompiledImage, run: NativeRun,
                              backend_revision: str,
                              expected_stdout: bytes | None = None) -> str:
+    if not isinstance(run, NativeRun) or run.elf_sha256 != hashlib.sha256(compiled.elf).hexdigest():
+        raise ArtifactError("execution_image_mismatch", "run does not identify the compiled ELF")
     artifact = compiled.plan.artifact
     if expected_stdout is None:
         semantic_status = "NOT_VERIFIED"
@@ -1519,7 +1546,7 @@ def render_execution_receipt(compiled: CompiledImage, run: subprocess.CompletedP
              f"compiler_head\tisomorphisms/Idric\t{artifact.compiler_head}",
              f"backend_head\t{BACKEND_REPOSITORY}\t{backend_revision}",
              f"artifact_sha256\t{artifact.sha256}",
-             f"elf_sha256\t{hashlib.sha256(compiled.elf).hexdigest()}",
+             f"elf_sha256\t{run.elf_sha256}",
              "target\tx86_64-linux-user",
              f"stdout_hex\t{run.stdout.hex()}",
              f"expected_stdout_hex\t{expected_stdout.hex() if expected_stdout is not None else 'NOT_VERIFIED'}",
@@ -1555,7 +1582,7 @@ def main() -> None:
                                else bytes.fromhex(arguments.expect_stdout_hex))
         except ValueError as error:
             parser.error(f"invalid --expect-stdout-hex: {error}")
-        run = run_native(arguments.output)
+        run = run_native(arguments.output, expected_elf=compiled.elf)
         receipt = render_execution_receipt(compiled, run, backend_head(), expected_stdout)
         arguments.run_receipt.parent.mkdir(parents=True, exist_ok=True)
         arguments.run_receipt.write_text(receipt)

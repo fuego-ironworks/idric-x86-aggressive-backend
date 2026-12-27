@@ -85,14 +85,16 @@ artifact, source, target, directory, implementation = sys.argv[1:]
 directory = Path(directory)
 prefix = directory / f"file-{implementation}-{target}"
 parsed = parse_checked_artifact(Path(artifact))
-assert len(parsed.definitions) == 158, len(parsed.definitions)
+if len(parsed.definitions) != 158:
+    raise SystemExit(f"expected 158 file definitions, observed {len(parsed.definitions)}")
 output = prefix.with_suffix(".elf")
 output.unlink(missing_ok=True)
 try:
     compile_artifact(Path(artifact), output, prefix.with_suffix(".listing"),
                      Path(source), target=target)
 except (ArtifactError, UnsupportedError) as error:
-    assert not output.exists()
+    if output.exists():
+        raise SystemExit(f"rejected file program left an executable at {output}")
     result = f"REJECTED\t{error.code}\t{error.detail}"
 else:
     result = "COMPILED_NOT_RUN\tno file semantics claimed"
@@ -149,7 +151,8 @@ for i, line in enumerate(body):
         body[i], count = re.subn(r"Prelude\.IO\.prim__putChar\(v[0-9]+,",
                                  "Prelude.IO.prim__putChar([__],", line, count=1)
         changed = count == 1
-assert changed, "direct fixture must contain a native putChar call"
+if not changed:
+    raise SystemExit("direct fixture must contain a native putChar call")
 rows[begin+1:end] = body
 rows[5] = "body_sha256\t" + hashlib.sha256((BODY_HEADER + "\n" + "\n".join(body) + "\n").encode()).hexdigest()
 mutant = ("\n".join(rows) + "\n").encode()
@@ -157,7 +160,8 @@ mutant = ("\n".join(rows) + "\n").encode()
 try:
     compile_checked_artifact(parse_checked_artifact_bytes(mutant))
 except UnsupportedError as error:
-    assert error.code == "observable_erased_value", error
+    if error.code != "observable_erased_value":
+        raise SystemExit(f"expected observable_erased_value, observed {error}")
     (out / "negative-erased-character.tsv").write_text("REJECTED\t" + str(error) + "\n")
 else:
     raise AssertionError("observable erased character accepted")
