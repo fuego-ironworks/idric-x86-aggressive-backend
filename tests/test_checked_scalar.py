@@ -54,6 +54,27 @@ class CheckedScalarBackendTest(unittest.TestCase):
         self.assertEqual(run.stderr, b"")
         return run.stdout, compiled.elf, compiled.listing
 
+    @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
+                         "native direct ELF acceptance requires x86_64 Linux")
+    def test_retained_quotient_from_checked_source(self) -> None:
+        # Real retained handoff. See the adjacent README for original inputs.
+        fixture = Path(__file__).resolve().parents[1] / "fixtures/closures/retained-quotient"
+        artifact = (fixture / "NativeDivision.one-step").read_bytes()
+        self.assertEqual(hashlib.sha256(artifact).hexdigest(),
+                         "f48d5988b32633a9715fbc317ebc5e8304de177e8ee6f0e7769be354aca151f9")
+        checked = parse_checked_artifact_bytes(artifact)
+        self.assertEqual(checked.compiler_head, "5601ad395c852602f680c953903ddfb019b6ae7f")
+        self.assertEqual(checked.source_sha256,
+                         "ea3197f7ce345b361c33720520f565d33ce369c18c8bcf02ed513f81350af271")
+        compiled = compile_checked_artifact(checked)
+        self.assertIn("constructor_choice", compiled.listing)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "quotient"
+            output.write_bytes(compiled.elf)
+            output.chmod(0o755)
+            run = subprocess.run([output], capture_output=True, timeout=5)
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, b"C", b""))
+
     def test_action_returning_main_requires_its_checked_process_entry(self) -> None:
         cases = (
             (["M.main = []: 65"], "entry_arity"),
@@ -163,6 +184,7 @@ class CheckedScalarBackendTest(unittest.TestCase):
         compiled = compile_checked_artifact(artifact)
         run = subprocess.CompletedProcess(["print-x"], 0, b"X", b"")
         verified = render_execution_receipt(compiled, run, "1" * 40, b"X")
+        self.assertIn("backend_head\tfuego-ironworks/idric-x86-aggressive-backend\t" + "1" * 40, verified)
         mismatch = render_execution_receipt(compiled, run, "1" * 40, b"Y")
         unspecified = render_execution_receipt(compiled, run, "1" * 40)
         self.assertIn("stage\tsemantic_result\tPASS\t58", verified)

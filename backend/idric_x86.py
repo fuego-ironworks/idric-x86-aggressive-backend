@@ -26,7 +26,7 @@ except ModuleNotFoundError:  # direct `python backend/idric_x86.py ...`
 ARTIFACT_HEADER = "EDRIC_ONE_STEP\t1"
 BODY_HEADER = "EDRIC_ONE_STEP_BODY\t1"
 RECEIPT_HEADER = "IDRIC_X86_EXECUTION\t1"
-BACKEND_REPOSITORY = "isomorphisms/idric-x86-aggressive-backend"
+BACKEND_REPOSITORY = "fuego-ironworks/idric-x86-aggressive-backend"
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 GIT_HEAD = re.compile(r"[0-9a-f]{40}\Z")
 VARIABLE = re.compile(r"v([0-9]+)\Z")
@@ -547,8 +547,16 @@ class KnownArgument:
     address: Var
 
 
-KnownValue = Var | Literal | Erased | KnownClosure | KnownConstructor | KnownArgument | TextLiteral
 Binding = tuple[int, Expr]
+
+
+@dataclass(frozen=True)
+class ConstructorChoice:
+    scrutinee: Var | Literal
+    arms: tuple[tuple[int | None, tuple[Binding, ...], KnownConstructor | ConstructorChoice], ...]
+
+
+KnownValue = Var | Literal | Erased | KnownClosure | KnownConstructor | KnownArgument | TextLiteral | ConstructorChoice
 
 
 class KnownClosureSpecializer:
@@ -584,7 +592,7 @@ class KnownClosureSpecializer:
             raise UnsupportedError("observable_erased_value", where)
         if isinstance(value, (KnownArgument, TextLiteral)):
             raise UnsupportedError("string_as_scalar", where)
-        if isinstance(value, KnownConstructor):
+        if isinstance(value, (KnownConstructor, ConstructorChoice)):
             raise UnsupportedError("observable_constructor", where)
         if not isinstance(value, (Var, Literal)):
             raise UnsupportedError("observable_closure_value", where)
@@ -652,7 +660,7 @@ class KnownClosureSpecializer:
             world = arguments[1]
             if isinstance(world, (KnownArgument, TextLiteral)):
                 raise UnsupportedError("invalid_world_argument", target)
-            if isinstance(world, KnownConstructor):
+            if isinstance(world, (KnownConstructor, ConstructorChoice)):
                 raise UnsupportedError("observable_constructor", target + " world")
             if isinstance(world, KnownClosure):
                 raise UnsupportedError("observable_closure_value", target + " world")
@@ -672,11 +680,14 @@ class KnownClosureSpecializer:
         finally:
             self.active.pop()
 
-    def evaluate(self, expression: Expr, environment: Mapping[int, KnownValue],
-                 bindings: list[Binding], where: str) -> KnownValue:
-        self.budget -= 1
+    def charge(self, where: str, cost: int = 1) -> None:
+        self.budget -= cost
         if self.budget < 0:
             raise UnsupportedError("specialization_budget", where)
+
+    def evaluate(self, expression: Expr, environment: Mapping[int, KnownValue],
+                 bindings: list[Binding], where: str) -> KnownValue:
+        self.charge(where)
         if isinstance(expression, TextLiteral):
             self.changed = True
             return expression
@@ -691,6 +702,8 @@ class KnownClosureSpecializer:
             return environment[expression.number]
         if isinstance(expression, Let):
             value = self.evaluate(expression.value, environment, bindings, where)
+            if isinstance(value, ConstructorChoice):
+                return self.continue_choice(expression, value, environment, bindings, where)
             extended = dict(environment)
             extended[expression.variable] = value
             return self.evaluate(expression.body, extended, bindings, where)
@@ -778,31 +791,62 @@ class KnownClosureSpecializer:
                 branches.append((None, branch, self.evaluate(expression.default, environment, branch, where)))
             if not branches:
                 raise ArtifactError("empty_case", where)
-            erased = all(isinstance(value, Erased) for _, _, value in branches)
-            if any(isinstance(value, KnownClosure) for _, _, value in branches):
-                raise UnsupportedError("closure_case_result", where)
-            if not erased and any(isinstance(value, Erased) for _, _, value in branches):
-                raise UnsupportedError("incompatible_case_result", where)
-            if erased:
-                self.changed = True
-            alternatives: list[tuple[int, Expr]] = []
-            default = None
-            for constant, branch, value in branches:
-                lowered = self.finish(branch, Literal(0) if erased else self.scalar(value, where))
-                if constant is None:
-                    default = lowered
-                else:
-                    alternatives.append((constant, lowered))
-            joined = self.bind(bindings, ConstCase(scrutinee, tuple(alternatives), default))
-            return Erased() if erased else joined
+            return self.join_case(scrutinee, branches, bindings, where)
         raise AssertionError(type(expression))
+
+    def continue_choice(self, expression: Let, value: ConstructorChoice,
+                        environment: Mapping[int, KnownValue], bindings: list[Binding],
+                        where: str) -> KnownValue:
+        # A constructor carries a shape, not a scalar branch result. Specialize
+        # the continuation inside each arm, after that arm's effects. The emitted
+        # runtime case executes only one continuation. Charge the same budget
+        # for every revisited arm and copied binding, even on nested choices.
+        branches = []
+        for constant, prefix, constructor in value.arms:
+            self.charge(where, 1 + len(prefix))
+            branch = list(prefix)
+            if isinstance(constructor, ConstructorChoice):
+                result = self.continue_choice(expression, constructor, environment, branch, where)
+            else:
+                extended = dict(environment)
+                extended[expression.variable] = constructor
+                result = self.evaluate(expression.body, extended, branch, where)
+            branches.append((constant, branch, result))
+        return self.join_case(value.scrutinee, branches, bindings, where)
+
+    def join_case(self, scrutinee: Var | Literal,
+                  branches: list[tuple[int | None, list[Binding], KnownValue]],
+                  bindings: list[Binding], where: str) -> KnownValue:
+        if all(isinstance(result, (KnownConstructor, ConstructorChoice))
+               for _, _, result in branches):
+            self.changed = True
+            self.rows.append(PlanRow(where, "case", "constructor_choice", f"arms={len(branches)}"))
+            return ConstructorChoice(scrutinee, tuple(
+                (constant, tuple(branch), result) for constant, branch, result in branches))
+        erased = all(isinstance(value, Erased) for _, _, value in branches)
+        if any(isinstance(value, KnownClosure) for _, _, value in branches):
+            raise UnsupportedError("closure_case_result", where)
+        if not erased and any(isinstance(value, Erased) for _, _, value in branches):
+            raise UnsupportedError("incompatible_case_result", where)
+        if erased:
+            self.changed = True
+        alternatives: list[tuple[int, Expr]] = []
+        default = None
+        for constant, branch, value in branches:
+            lowered = self.finish(branch, Literal(0) if erased else self.scalar(value, where))
+            if constant is None:
+                default = lowered
+            else:
+                alternatives.append((constant, lowered))
+        joined = self.bind(bindings, ConstCase(scrutinee, tuple(alternatives), default))
+        return Erased() if erased else joined
 
     def run(self) -> tuple[Expr, tuple[PlanRow, ...]] | None:
         bindings: list[Binding] = []
         result = self.call(self.entry, tuple(Erased() for _ in self.functions[self.entry].arguments), bindings)
         if isinstance(result, (KnownArgument, TextLiteral)):
             raise UnsupportedError("escaping_string", self.entry)
-        if isinstance(result, KnownConstructor):
+        if isinstance(result, (KnownConstructor, ConstructorChoice)):
             raise UnsupportedError("escaping_constructor", self.entry)
         if isinstance(result, KnownClosure):
             raise UnsupportedError("escaping_closure", self.entry)
