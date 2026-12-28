@@ -1,0 +1,135 @@
+module H264Luma
+
+-- Reference samples have already been widened from unsigned bytes.
+public export
+Luma : Type
+Luma = Int
+
+clip_luma : Int → Luma
+clip_luma value = if value < 0 then 0 else if 255 < value then 255 else value
+
+-- ITU-T H.264 §8.4.2.2.1, equations 8-241 through 8-247.
+-- Keep the raw signed sum. Diagonal prediction filters it a second time.
+export
+six_tap : Int → Int → Int → Int → Int → Int → Int
+six_tap far_left near_left left right near_right far_right =
+  let outer_pair = far_left + far_right
+      inner_pair = near_left + near_right
+      centre_pair = left + right
+  in outer_pair − 5 × inner_pair + 20 × centre_pair
+
+-- The taps sum to 32 per pass. Add half the divisor before shifting.
+export
+axial_half_sample : Int → Luma
+axial_half_sample weighted_sum = clip_luma (prim__shr_Int (weighted_sum + 16) 5)
+
+export
+diagonal_half_sample : Int → Luma
+diagonal_half_sample weighted_sum = clip_luma (prim__shr_Int (weighted_sum + 512) 10)
+
+-- Equations 8-250 through 8-261 use already clipped neighbors.
+export
+quarter_sample : Luma → Luma → Luma
+quarter_sample first second = prim__shr_Int (first + second + 1) 1
+
+-- Closed test picture. Each successive row rotates the pattern three places.
+-- The high-contrast transitions force both lower and upper clipping.
+pattern_sample : Int → Luma
+pattern_sample 0 = 4
+pattern_sample 1 = 255
+pattern_sample 2 = 4
+pattern_sample 3 = 4
+pattern_sample 4 = 255
+pattern_sample 5 = 4
+pattern_sample 6 = 248
+pattern_sample 7 = 235
+pattern_sample 8 = 9
+pattern_sample 9 = 22
+pattern_sample 10 = 75
+pattern_sample 11 = 239
+pattern_sample 12 = 186
+pattern_sample _ = 16
+
+picture_coordinate : Int → Int
+picture_coordinate value =
+  if value < 0 then 0 else if 15 < value then 15 else value
+
+reference_sample : Int → Int → Luma
+reference_sample row column =
+  let offset = 3 × picture_coordinate row + picture_coordinate column
+      complete_periods = prim__shr_Int offset 4
+  in pattern_sample (offset − 16 × complete_periods)
+
+horizontal_sum : Int → Int → Int
+horizontal_sum row column =
+  six_tap (reference_sample row (column − 2)) (reference_sample row (column − 1))
+          (reference_sample row column)       (reference_sample row (column + 1))
+          (reference_sample row (column + 2)) (reference_sample row (column + 3))
+
+vertical_sum : Int → Int → Int
+vertical_sum row column =
+  six_tap (reference_sample (row − 2) column) (reference_sample (row − 1) column)
+          (reference_sample row column)       (reference_sample (row + 1) column)
+          (reference_sample (row + 2) column) (reference_sample (row + 3) column)
+
+write_offsets : Luma → Luma → Luma → Luma → IO ()
+write_offsets whole one_quarter one_half three_quarters = do
+  putChar (chr whole)
+  putChar (chr one_quarter)
+  putChar (chr one_half)
+  putChar (chr three_quarters)
+
+-- Table 8-12, increasing horizontal offset within each vertical offset.
+-- Inline this IO action so the shared sums stay local to a direct call.
+-- Otherwise the checked handoff captures the eight samples in a closure.
+%inline
+write_predictions : Int → Int → IO ()
+write_predictions row column = do
+  let origin = reference_sample row column
+  let east = reference_sample row (column + 1)
+  let south = reference_sample (row + 1) column
+  let top_sum = horizontal_sum row column
+  let bottom_sum = horizontal_sum (row + 1) column
+  let top = axial_half_sample top_sum
+  let bottom = axial_half_sample bottom_sum
+  let left = axial_half_sample (vertical_sum row column)
+  let right = axial_half_sample (vertical_sum row (column + 1))
+  let centre = diagonal_half_sample $
+        six_tap (horizontal_sum (row − 2) column) (horizontal_sum (row − 1) column)
+                top_sum bottom_sum
+                (horizontal_sum (row + 2) column) (horizontal_sum (row + 3) column)
+  write_offsets origin (quarter_sample origin top) top (quarter_sample top east)
+  write_offsets (quarter_sample origin left) (quarter_sample top left)
+                (quarter_sample top centre) (quarter_sample top right)
+  write_offsets left (quarter_sample left centre) centre (quarter_sample centre right)
+  write_offsets (quarter_sample left south) (quarter_sample left bottom)
+                (quarter_sample centre bottom) (quarter_sample right bottom)
+
+-- The scalar backend has direct calls but no recursive traversal yet.
+write_four_columns : Int → Int → IO ()
+write_four_columns row column = do
+  write_predictions row column
+  write_predictions row (column + 1)
+  write_predictions row (column + 2)
+  write_predictions row (column + 3)
+
+write_row : Int → IO ()
+write_row row = do
+  write_four_columns row 0
+  write_four_columns row 4
+  write_four_columns row 8
+  write_four_columns row 12
+
+write_four_rows : Int → IO ()
+write_four_rows row = do
+  write_row row
+  write_row (row + 1)
+  write_row (row + 2)
+  write_row (row + 3)
+
+main : IO ()
+main = do
+  write_four_rows 0
+  write_four_rows 4
+  write_four_rows 8
+  write_four_rows 12

@@ -1,0 +1,56 @@
+"""Decode the same reference picture at every luma phase in H.264 Table 8-12."""
+import subprocess
+from builtins import ValueError
+
+
+def reference_picture() → bytes:
+    row ∈ bytes ← bytes.fromhex("04ff0404ff04f8eb09164befba101010")
+    picture ← b""
+    for index in range(16):
+        offset ← (3 × index) % 16
+        picture ← picture + row[offset:] + row[:offset]
+    return picture
+
+
+def predicted_slice(horizontal ∈ int, vertical ∈ int) → bytes:
+    # A single P_L0_16x16 block with zero predictor. The signed Exp-Golomb
+    # codes for differences 0, +1, +2 and +3 select the quarter-sample grid.
+    difference ← ["1", "010", "00100", "00110"]
+    # Slice header (deblocking off), zero skipped blocks, partition type 0.
+    # After both differences come coded_block_pattern 0 and the RBSP stop bit.
+    bits ← "111000100101011" + difference[horizontal] + difference[vertical] + "11"
+    length ← (len(bits) + 7) >> 3
+    padded ∈ str ← bits.ljust(8 × length, "0")
+    payload ∈ bytes ← int(padded, 2).to_bytes(length, "big")
+    return b"\x00\x00\x00\x01\x01" + payload
+
+
+def decode_prediction(horizontal ∈ int, vertical ∈ int) → bytes:
+    # Annex B SPS, PPS, then an IDR slice through its aligned I_PCM header.
+    header ∈ bytes ← bytes.fromhex("000000016742000ada790000000168ce3c800000000165b84a0d00")
+    luma ← reference_picture()
+    # Neutral Cb and Cr (64 bytes each), followed by rbsp_trailing_bits.
+    tail ∈ bytes ← b"".ljust(129, b"\x80")
+    stream ← header + luma + tail + predicted_slice(horizontal, vertical)
+    command ← ["ffmpeg", "-v", "error", "-xerror", "-f", "h264", "-i", "pipe:0",
+               "-f", "rawvideo", "-pix_fmt", "yuv420p", "pipe:1"]
+    frames ∈ bytes ← subprocess.check_output(command, input=stream)
+    if len(frames) != 768 or frames[:256] != luma:
+        raise ValueError("expected two 16x16 YUV420 pictures with the original IDR luma")
+    return frames[384:640]
+
+
+planes ∈ list[bytes] ← []
+for vertical in range(4):
+    for horizontal in range(4):
+        planes.append(decode_prediction(horizontal, vertical))
+
+# One line per four source pixels, with each pixel's 4×4 predictions adjacent.
+for row in range(16):
+    for group in range(4):
+        predictions ← b""
+        for column in range(4):
+            position ← 16 × row + 4 × group + column
+            for plane in planes:
+                predictions ← predictions + plane[position:position+1]
+        print(predictions.hex())

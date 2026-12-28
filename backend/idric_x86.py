@@ -10,11 +10,13 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import operator
 import platform
 import re
 import struct
 import subprocess
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -26,7 +28,7 @@ except ModuleNotFoundError:  # direct `python backend/idric_x86.py ...`
 ARTIFACT_HEADER = "EDRIC_ONE_STEP\t1"
 BODY_HEADER = "EDRIC_ONE_STEP_BODY\t1"
 RECEIPT_HEADER = "IDRIC_X86_EXECUTION\t1"
-BACKEND_REPOSITORY = "isomorphisms/idric-x86-aggressive-backend"
+BACKEND_REPOSITORY = "fuego-ironworks/idric-x86-aggressive-backend"
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 GIT_HEAD = re.compile(r"[0-9a-f]{40}\Z")
 VARIABLE = re.compile(r"v([0-9]+)\Z")
@@ -56,6 +58,11 @@ class FunctionDef:
     name: str
     arguments: tuple[int, ...]
     body_text: str
+
+    @cached_property
+    def body(self) -> Expr:
+        # Share syntax across pixels, never the result of a call or its proof.
+        return parse_expression(self.body_text)
 
 
 @dataclass(frozen=True)
@@ -467,15 +474,14 @@ class ExactRangeProof:
                 if not 0 <= value <= 255:
                     raise UnsupportedError("putchar_not_one_byte", f"{where}: {value}")
                 return value
-            arithmetic = {
-                "+Int": lambda left, right: left + right,
-                "+Integer": lambda left, right: left + right,
-                "-Int": lambda left, right: left - right,
-                "-Integer": lambda left, right: left - right,
-                "*Int": lambda left, right: left * right,
-                "*Integer": lambda left, right: left * right,
-            }
+            arithmetic = {"+Int": operator.add, "+Integer": operator.add,
+                          "-Int": operator.sub, "-Integer": operator.sub,
+                          "*Int": operator.mul, "*Integer": operator.mul,
+                          "shr Int": operator.rshift}
             if expression.name in arithmetic and len(arguments) == 2:
+                # SAR masks CL to six bits. Never silently wrap an Idriç count.
+                if expression.name == "shr Int" and not 0 <= arguments[1] < 64:
+                    raise UnsupportedError("shift_count_out_of_range", f"{where}: {arguments[1]}")
                 return self.bounded(arithmetic[expression.name](*arguments), where)
             comparisons = {"<Int", "<Integer", "<=Int", "<=Integer", "==Int", "==Integer"}
             if expression.name in comparisons and len(arguments) == 2:
@@ -517,7 +523,7 @@ class ExactRangeProof:
         self.active.append(name)
         try:
             environment = dict(zip(function.arguments, arguments))
-            return self.expression(parse_expression(function.body_text), environment, name)
+            return self.expression(function.body, environment, name)
         finally:
             self.active.pop()
 
@@ -669,7 +675,7 @@ class Lowerer:
             raise UnsupportedError("non_atomic_operand", where)
 
     def frame(self, function: FunctionDef, *, entry: bool) -> Frame:
-        expression = parse_expression(function.body_text)
+        expression = function.body
         variables = sorted(set(function.arguments) | _let_variables(expression))
         offsets = {variable: index * 8 for index, variable in enumerate(variables)}
         output_offset = len(variables) * 8
@@ -737,23 +743,20 @@ class Lowerer:
             return
         arithmetic = {"+Int": b"\x01", "+Integer": b"\x01",
                       "-Int": b"\x29", "-Integer": b"\x29"}
-        if name in arithmetic:
+        if name in arithmetic or name in {"*Int", "*Integer", "shr Int"}:
             if len(operation.arguments) != 2:
                 raise ArtifactError("operation_arity", name)
             self.load(frame, operation.arguments[0], RAX)
-            self.load(frame, operation.arguments[1], R11)
-            self.assembler.emit(_binary(arithmetic[name], RAX, R11), f"{name} rax, r11")
+            self.load(frame, operation.arguments[1], RCX if name == "shr Int" else R11)
+            if name == "shr Int":
+                # REX.W + D3 /7. The fourth argument already has a stack home.
+                self.assembler.emit(b"\x48\xd3\xf8", "sar rax, cl")
+            elif name in arithmetic:
+                self.assembler.emit(_binary(arithmetic[name], RAX, R11), f"{name} rax, r11")
+            else:
+                self.assembler.emit(_imul(RAX, R11), "imul rax, r11")
             self.rows.append(PlanRow(frame.function.name, name, "reuse",
                                      "rax holds the left operand and result"))
-            return
-        if name in {"*Int", "*Integer"}:
-            if len(operation.arguments) != 2:
-                raise ArtifactError("operation_arity", name)
-            self.load(frame, operation.arguments[0], RAX)
-            self.load(frame, operation.arguments[1], R11)
-            self.assembler.emit(_imul(RAX, R11), "imul rax, r11")
-            self.rows.append(PlanRow(frame.function.name, name, "reuse",
-                                     "rax holds the left operand and product"))
             return
         conditions = {"<Int": b"\x0f\x9c\xc0", "<Integer": b"\x0f\x9c\xc0",
                       "<=Int": b"\x0f\x9e\xc0", "<=Integer": b"\x0f\x9e\xc0",
