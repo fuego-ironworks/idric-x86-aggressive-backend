@@ -1,0 +1,165 @@
+"""Drive one native ELF with independent frame, prediction and search data."""
+import random
+import struct
+import subprocess
+import sys
+from builtins import ValueError
+from pathlib import Path
+
+
+def triple(first ∈ int, second ∈ int, third ∈ int) → bytes:
+    fields ∈ bytes ← struct.pack("<iii", first, second, third)
+    return fields
+
+
+def query(x ∈ int, y ∈ int, dx ∈ int, dy ∈ int, radius ∈ int) → bytes:
+    fields ∈ bytes ← struct.pack("<iiiii", x, y, dx, dy, radius)
+    return fields
+
+
+def exercise(program ∈ int, case ∈ str, request ∈ bytes, expected ∈ bytes, valid ∈ bool) → None:
+    arguments ∈ list[str] ← sys.argv
+    result ∈ object ← subprocess.run([arguments[program]], input=request, capture_output=True, timeout=10)
+    status ∈ int ← result.returncode
+    actual ∈ bytes ← result.stdout
+    errors ∈ bytes ← result.stderr
+    if len(errors) != 0 or status != (0 if valid else 1):
+        raise ValueError(case + " unexpected exit " + str(status) + " " + str(errors))
+    if len(actual) != len(expected):
+        raise ValueError(case + " unexpected response length " + str(len(actual)))
+    for index in range(len(expected)):
+        if actual[index] != expected[index]:
+            raise ValueError(case + " wrong response byte " + str(index))
+
+
+def check(case ∈ str, request ∈ bytes, expected ∈ bytes, valid ∈ bool) → None:
+    exercise(1, case, request, expected, valid)
+
+
+def phases(sign ∈ int, stride ∈ int) → None:
+    # Rotating a picture 180 degrees reverses both components of its vector.
+    # Phase zero gives the IDR samples. Poison the unused bytes on each row.
+    decoded ∈ bytes ← bytes.fromhex(Path(__file__).with_name("expected.hex").read_text())
+    if len(decoded) != 4096:
+        raise ValueError("incomplete decoder reference")
+    picture ← decoded[::16][::sign]
+    request ← triple(16, 16, stride)
+    for row in range(16):
+        line ∈ bytes ← picture[16 × row:16 × row + 16].ljust(stride, b"\xa5")
+        request ← request + line
+    expected ← b""
+    for phase in range(16):
+        dx ← sign × (phase % 4)
+        dy ← sign × (phase >> 2)
+        request ← request + query(0, 0, dx, dy, -1)
+        expected ← expected + triple(dx, dy, -1) + decoded[phase::16][::sign]
+    check("quarter phases, stride " + str(stride), request, expected, True)
+
+
+def block(plane ∈ bytes, stride ∈ int, x ∈ int, y ∈ int) → bytes:
+    pixels ← b""
+    for row in range(16):
+        offset ← (y + row) × stride + x
+        pixels ← pixels + plane[offset:offset + 16]
+    return pixels
+
+
+def sad(candidate ∈ bytes, target ∈ bytes) → int:
+    cost ← 0
+    for index in range(256):
+        change ← candidate[index] - target[index]
+        cost ← cost + (change if change >= 0 else -change)
+    return cost
+
+
+def search(plane ∈ bytes, target ∈ bytes, radius ∈ int) → bytes:
+    # Independently score the allowed positions of the 29×23 test frame.
+    least ← 65281
+    answer ← b""
+    for y in range(8):
+        for x in range(14):
+            if x < 5 - radius or x > 5 + radius or y < 4 - radius or y > 4 + radius:
+                continue
+            candidate ← block(plane, 37, x, y)
+            cost ← sad(candidate, target)
+            if cost < least or (cost == least and x == 5 and y == 4):
+                least ← cost
+                answer ← triple(4 × (x - 5), 4 × (y - 4), cost) + candidate
+    return answer
+
+
+phases(1, 16)
+phases(-1, 31)
+
+# Cross a pipe buffer, a 16-bit byte offset and 8-bit x/y positions.
+# A nonperiodic reference makes one exact match, at the edge of the search.
+large ∈ bytes ← random.Random(2640).randbytes(1344 × 720)
+large_target ← block(large, 1344, 1056, 480)
+picture ← triple(1280, 720, 1344) + large
+check("720p offset and maximum radius", picture + query(1024, 512, 0, 0, 32) + large_target,
+      triple(128, -128, 0) + large_target, True)
+plane ∈ bytes ← random.Random(264).randbytes(37 × 23)
+frame ← triple(29, 23, 37) + plane
+shifted ← block(plane, 37, 1, 7)
+unrelated ∈ bytes ← random.Random(265).randbytes(256)
+request ← frame + query(5, 4, 0, 0, 4) + shifted
+expected ← triple(-16, 12, 0) + shifted
+# At radius zero the exact match above must be excluded.
+stationary ← block(plane, 37, 5, 4)
+request ← request + query(5, 4, 0, 0, 0) + shifted
+expected ← expected + triple(0, 0, sad(stationary, shifted)) + stationary
+request ← request + query(5, 4, 0, 0, 32) + unrelated
+expected ← expected + search(plane, unrelated, 32)
+request ← request + query(5, 4, 0, 0, 3) + shifted
+expected ← expected + search(plane, shifted, 3)
+request ← request + query(5, 4, -16, 12, -1)
+expected ← expected + triple(-16, 12, -1) + shifted
+corner ∈ bytes ← b"".ljust(256, plane[28:29])
+request ← request + query(13, 7, 32767, -32768, -1)
+expected ← expected + triple(32767, -32768, -1) + corner
+check("mixed queries", request, expected, True)
+
+# All costs tie at the maximum. Both halves of every row must contribute.
+white ∈ bytes ← b"".ljust(256, b"\xff")
+flat ∈ bytes ← b"".ljust(18 × 18, b"\xff")
+check("zero wins ties", triple(18, 18, 18) + flat + query(1, 1, 0, 0, 1) + bytes(256),
+      triple(0, 0, 65280) + white, True)
+stripes ∈ bytes ← bytes(9 × 18).replace(b"\x00", b"\x00\xff")
+check("first nonzero tie", triple(18, 18, 18) + stripes + query(1, 1, 0, 0, 1) + stripes[:256],
+      triple(-4, -4, 0) + stripes[:256], True)
+
+check("empty query list", frame, b"", True)
+check("truncated header", frame[:11], b"", False)
+check("truncated rows", frame[:-1], b"", False)
+check("short stride", triple(17, 16, 16) + white, b"", False)
+check("short picture", triple(16, 15, 16) + white, b"", False)
+check("oversized stride", triple(16, 16, 8193) + bytes(16 × 8193), b"", False)
+check("oversized width", triple(4097, 16, 4097) + bytes(16 × 4097), b"", False)
+check("narrow picture", triple(15, 16, 16) + white, b"", False)
+check("tall picture", triple(16, 4097, 16) + bytes(16 × 4097), b"", False)
+check("truncated query", frame + bytes(19), b"", False)
+check("truncated target", frame + query(0, 0, 0, 0, 0) + white[:-1], b"", False)
+for invalid in [query(-1, 0, 0, 0, -1), query(0, 8, 0, 0, -1), query(14, 0, 0, 0, -1),
+                query(0, 0, 32768, 0, -1), query(0, 0, 0, -32769, -1), query(0, 0, 0, 0, -2),
+                query(0, 0, 0, 0, 33) + white, query(0, 0, 0, 1, 1) + white]:
+    check("invalid query " + str(invalid[:20]), frame + invalid, b"", False)
+origin ← block(plane, 37, 5, 4)
+check("previous answer survives truncation", frame + query(5, 4, 0, 0, 0) + origin + bytes(1),
+      triple(0, 0, 0) + origin, False)
+print("PASS native runtime frames, 32 phase blocks, integer search, ties and malformed input")
+
+# The control is a separately compiled Idriç program with the same frame action.
+# If the backend hard-codes prediction or tie-breaking, these will fail.
+fours ∈ bytes ← b"".ljust(324, b"\x04")
+fives ∈ bytes ← b"".ljust(256, b"\x05")
+control ← triple(18, 18, 18) + fours
+exercise(2, "integer edge copy", control + query(0, 0, -4, 0, -1),
+         triple(-4, 0, -1) + fours[:256], True)
+exercise(2, "changed phase", control + query(1, 1, 1, 0, -1),
+         triple(1, 0, -1) + fives, True)
+exercise(2, "changed ordering", control + query(1, 1, 0, 0, 1) + bytes(256),
+         triple(-4, -4, 1024) + fours[:256], True)
+for phase in [2, 3, 4]:
+    exercise(2, "runtime guard " + str(phase),
+             control + query(1, 1, phase % 4, phase >> 2, -1), b"", False)
+print("PASS replaced callbacks and runtime shift, overflow and output checks")

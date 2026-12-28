@@ -17,6 +17,17 @@ jobs:
     steps:
       - name: Check out x86 backend
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Check out Ithon for the frame backend and native tests
+        uses: actions/checkout@v4
+        with:
+          repository: dilapidated-shed/ithon
+          ref: 74ab6d6044b07b76a910978437a34a6b5ac6acda
+          path: build/ithon
+          persist-credentials: false
 
       - name: Check out current declared Idriç compiler
         uses: actions/checkout@v4
@@ -27,6 +38,7 @@ jobs:
 
       - name: Run current-head compiler/backend acceptance
         env:
+          ITHON: ${{ github.workspace }}/build/ithon/ithon
           IDRIC_REPO: ${{ github.workspace }}/.idric
           IDRIC_X86_ARTIFACTS_DIR: ${{ github.workspace }}/build/checked-x86
         run: scripts/run_current_head_ci.sh

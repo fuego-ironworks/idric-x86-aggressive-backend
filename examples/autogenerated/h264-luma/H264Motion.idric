@@ -1,0 +1,65 @@
+module H264Motion
+
+import H264Luma
+
+Coordinate : Type
+Coordinate = Int
+
+-- The frame operation binds one immutable reference plane for the entire run.
+-- The read clamps both coordinates to the visible picture before addressing it.
+%foreign "idric:luma_at_edge"
+reference : Coordinate → Coordinate → Luma
+
+horizontal : Coordinate → Coordinate → Int
+horizontal row column =
+  six_tap (reference row (column − 2)) (reference row (column − 1))
+          (reference row column)       (reference row (column + 1))
+          (reference row (column + 2)) (reference row (column + 3))
+
+vertical : Coordinate → Coordinate → Luma
+vertical row column =
+  axial_half_sample $
+    six_tap (reference (row − 2) column) (reference (row − 1) column)
+            (reference row column)       (reference (row + 1) column)
+            (reference (row + 2) column) (reference (row + 3) column)
+
+diagonal : Coordinate → Coordinate → Luma
+diagonal row column =
+  diagonal_half_sample $
+    six_tap (horizontal (row − 2) column) (horizontal (row − 1) column)
+            (horizontal row column)       (horizontal (row + 1) column)
+            (horizontal (row + 2) column) (horizontal (row + 3) column)
+
+across : Coordinate → Coordinate → Luma
+across row column = axial_half_sample (horizontal row column)
+
+-- Table 8-12 in row-major phase order. Evaluate only the neighbors in use.
+fractional : Coordinate → Coordinate → Int → Luma
+fractional y x  1 = quarter_sample (reference y x) (across y x)
+fractional y x  2 = across y x
+fractional y x  3 = quarter_sample (across y x) (reference y (x + 1))
+fractional y x  4 = quarter_sample (reference y x) (vertical y x)
+fractional y x  5 = quarter_sample (across y x) (vertical y x)
+fractional y x  6 = quarter_sample (across y x) (diagonal y x)
+fractional y x  7 = quarter_sample (across y x) (vertical y (x + 1))
+fractional y x  8 = vertical y x
+fractional y x  9 = quarter_sample (vertical y x) (diagonal y x)
+fractional y x 10 = diagonal y x
+fractional y x 11 = quarter_sample (diagonal y x) (vertical y (x + 1))
+fractional y x 12 = quarter_sample (vertical y x) (reference (y + 1) x)
+fractional y x 13 = quarter_sample (vertical y x) (across (y + 1) x)
+fractional y x 14 = quarter_sample (diagonal y x) (across (y + 1) x)
+fractional y x 15 = quarter_sample (vertical y (x + 1)) (across (y + 1) x)
+fractional y x _ = reference y x
+
+-- A strict minimum in raster order. Zero motion wins equal costs.
+rank_candidate : Int → Int → Int → Int
+rank_candidate difference 0 0 = 2 × difference
+rank_candidate difference _ _ = 2 × difference + 1
+
+%foreign "idric:luma_blocks_16"
+process_frame : (Coordinate → Coordinate → Int → Luma) →
+                (Int → Int → Int → Int) → PrimIO ()
+
+main : IO ()
+main = primIO (process_frame fractional rank_candidate)

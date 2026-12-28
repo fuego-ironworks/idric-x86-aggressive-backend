@@ -90,6 +90,9 @@ class CheckedScalarBackendTest(unittest.TestCase):
             ("Add", "+Int", 12, 7, 19, "add"),
             ("Subtract", "-Int", 12, 7, 5, "sub"),
             ("Multiply", "*Int", 12, 7, 84, "imul"),
+            ("HalfSampleScale", "shr Int", 2619, 5, 81, "sar rax, cl"),
+            ("QuarterSampleScale", "shr Int", 330, 1, 165, "sar rax, cl"),
+            ("WideShift", "shr Int", 1 << 62, 62, 1, "sar rax, cl"),
         ]
         for module, operation, left, right, expected, mnemonic in cases:
             with self.subTest(module=module):
@@ -100,7 +103,16 @@ class CheckedScalarBackendTest(unittest.TestCase):
                 stdout, _, listing = self.compile_and_run([body])
                 self.assertEqual(stdout, bytes([expected]))
                 self.assertIn(mnemonic, listing)
-                self.assertNotIn(f"mov rax, {expected}", listing)
+                # Match the whole immediate, excluding the SYS_write setup for 1.
+                self.assertNotIn(f"mov rax, {expected}\n", listing)
+
+        # Translate signed results into the output byte range without clipping.
+        for value, count, expected in ((-3, 1, 0), (-(1 << 63), 63, 1), (73, 0, 75)):
+            with self.subTest(value=value, count=count):
+                body = (f"Shift.main = [0]: %let v1 = (%op shr Int({value}, {count})) in "
+                        "(%let v2 = (%op +Int(v1, 2)) in (Prelude.IO.prim__putChar(v2, v0)))")
+                stdout, _, _ = self.compile_and_run([body])
+                self.assertEqual(stdout, bytes([expected]))
 
     @unittest.skipUnless(platform.system() == "Linux" and platform.machine() == "x86_64",
                          "native direct ELF acceptance requires x86_64 Linux")
@@ -193,16 +205,18 @@ class CheckedScalarBackendTest(unittest.TestCase):
                     "(%let v2 = (1) in (%let v3 = (%op +Integer(v1, v2)) in "
                     "(%let v4 = (%op cast-Integer-Char(v3)) in "
                     "(Prelude.IO.prim__putChar(v4, v0)))))")
-        artifact = parse_checked_artifact_bytes(artifact_bytes([overflow]))
-        with self.assertRaises(UnsupportedError) as caught:
-            compile_checked_artifact(artifact)
-        self.assertEqual(caught.exception.code, "unproved_integer_range")
-
-        wide_character = put_char_main("Wide", "256")
-        artifact = parse_checked_artifact_bytes(artifact_bytes([wide_character]))
-        with self.assertRaises(UnsupportedError) as caught:
-            compile_checked_artifact(artifact)
-        self.assertEqual(caught.exception.code, "putchar_not_one_byte")
+        for body, reason in (
+            (overflow, "unproved_integer_range"),
+            (put_char_main("Wide", "256"), "putchar_not_one_byte"),
+            (put_char_main("Negative", "%op shr Int(7, -1)"), "shift_count_out_of_range"),
+            (put_char_main("Masked", "%op shr Int(7, 64)"), "shift_count_out_of_range"),
+            (put_char_main("Unbounded", "%op shr Integer(7, 1)"), "unsupported_operation"),
+        ):
+            with self.subTest(body=body):
+                artifact = parse_checked_artifact_bytes(artifact_bytes([body]))
+                with self.assertRaises(UnsupportedError) as caught:
+                    compile_checked_artifact(artifact)
+                self.assertEqual(caught.exception.code, reason)
 
     def test_compile_path_invokes_no_external_toolchain(self) -> None:
         source = b"checked test-double source\n"

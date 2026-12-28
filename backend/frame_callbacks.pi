@@ -1,0 +1,143 @@
+"""Lower the two static Idriç callbacks of a checked luma-block action."""
+import re
+from builtins import isinstance, list, setattr
+from graphlib import CycleError, TopologicalSorter
+from backend.idric_x86 import (RAX, RCX, RDI, RSI, Assembler, Call, CheckedArtifact,
+                               ConstCase, Expr, Frame, FunctionDef, Let, Lowerer,
+                               Operation, PlanRow, UnsupportedError, Var,
+                               _main_name, parse_functions)
+
+
+def foreign(artifact ∈ CheckedArtifact, contract ∈ str) → str:
+    names ∈ list[str] ← []
+    definitions ∈ list[tuple[str, str]] ← list(artifact.definitions)
+    for row in definitions:
+        if row[1] == "Foreign call " + contract:
+            names.append(row[0])
+    if len(names) != 1:
+        raise UnsupportedError("frame_foreign_contract", contract)
+    return names[0]
+
+
+def callbacks(entry ∈ FunctionDef, action ∈ str) → list[str]:
+    # Exactly two empty environments. Bindings are consumed in the same
+    # order, followed by the unmodified world token from main.
+    binding ← r"%let v([0-9]+) = \(<([^ <>()]+) underapp 3>\(\)\) in \("
+    pattern ← binding + binding + r"([^ ()]+)\(v\1, v\3, v([0-9]+)\)\)\)"
+    match ∈ object ← re.fullmatch(pattern, entry.body_text)
+    if not match or len(entry.arguments) != 1:
+        raise UnsupportedError("frame_entry", entry.name)
+    args ∈ list[int] ← list(entry.arguments)
+    target ∈ str ← match.group(5)
+    world ← int(match.group(6))
+    bindings ← set([int(match.group(1)), int(match.group(3)), world])
+    if target != action or world != args[0] or len(bindings) != 3:
+        raise UnsupportedError("frame_bindings", entry.name)
+    return [match.group(2), match.group(4)]
+
+
+def check_scope(expression ∈ Expr, live ∈ set[object]) → None:
+    # Stack slots are shared across branches. A slot being allocated does
+    # not mean a value was bound on the current path.
+    if isinstance(expression, Var):
+        if not live.__contains__(expression.number):
+            raise UnsupportedError("unbound_variable", str(expression.number))
+    elif isinstance(expression, Let):
+        check_scope(expression.value, live)
+        if live.__contains__(expression.variable):
+            raise UnsupportedError("shadowed_variable", str(expression.variable))
+        extended ∈ set[object] ← live.copy()
+        extended.add(expression.variable)
+        check_scope(expression.body, extended)
+    elif isinstance(expression, ConstCase):
+        check_scope(expression.scrutinee, live)
+        arms ∈ list[tuple[int, Expr]] ← list(expression.alternatives)
+        for arm in arms:
+            check_scope(arm[1], live)
+        if expression.default:
+            check_scope(expression.default, live)
+    elif isinstance(expression, (Operation, Call)):
+        operands ∈ list[Expr] ← list(expression.arguments)
+        for operand in operands:
+            check_scope(operand, live)
+
+
+class FrameLowerer(Lowerer):
+    # Only this entry path has runtime arguments. Guard the same i64 bounds
+    # enforced by ExactRangeProof for ordinary closed scalar programs.
+    def emit_operation(self ∈ FrameLowerer, frame ∈ Frame, operation ∈ Operation) → None:
+        name ∈ str ← operation.name
+        if name == "shr Int":
+            self.require_atoms(operation.arguments, name)
+            if len(operation.arguments) != 2:
+                raise UnsupportedError("operation_arity", name)
+            operands ∈ list[Expr] ← list(operation.arguments)
+            self.load(frame, operands[0], RAX)
+            self.load(frame, operands[1], RCX)
+            self.assembler.emit(b"\x48\x83\xf9\x3f", "cmp rcx, 63")
+            self.assembler.rel32(b"\x0f\x87", "frame:fail", "ja frame:fail")
+            self.assembler.emit(b"\x48\xd3\xf8", "sar rax, cl")
+            return
+        if name.startswith("cast-") and name != "cast-Integer-Int":
+            raise UnsupportedError("frame_cast", name)
+        Lowerer.emit_operation(self, frame, operation)
+        if name.startswith(("+", "-", "*")):
+            self.assembler.rel32(b"\x0f\x80", "frame:fail", "jo frame:fail")
+
+    def emit_call(self ∈ FrameLowerer, frame ∈ Frame, call ∈ Call) → None:
+        name ∈ str ← call.name
+        sample ∈ str ← self.sample
+        if name == sample:
+            self.require_atoms(call.arguments, name)
+            if len(call.arguments) != 2:
+                raise UnsupportedError("call_arity", name)
+            args ∈ list[Expr] ← list(call.arguments)
+            self.load(frame, args[0], RDI)
+            self.load(frame, args[1], RSI)
+            self.assembler.rel32(b"\xe8", "frame:sample", "call frame:sample")
+            return
+        callee ∈ FunctionDef ← self.functions.get(name)
+        if name == "Prelude.IO.prim__putChar" or not callee:
+            raise UnsupportedError("unsupported_call", name)
+        if len(callee.arguments) != len(call.arguments):
+            raise UnsupportedError("call_arity", name)
+        Lowerer.emit_call(self, frame, call)
+
+
+def emit_callbacks(assembler ∈ Assembler, artifact ∈ CheckedArtifact) → None:
+    sample ← foreign(artifact, '["idric:luma_at_edge"] [Int, Int] -> Int')
+    action ← foreign(artifact, '["idric:luma_blocks_16"] [Int -> Int -> Int -> Int, Int -> Int -> Int -> Int, %World] -> IORes Unit')
+    functions ∈ dict[str, FunctionDef] ← parse_functions(artifact)
+    entry ∈ str ← _main_name(functions)
+    targets ← callbacks(functions[entry], action)
+    lowerer ← FrameLowerer(artifact, functions)
+    setattr(lowerer, "assembler", assembler)
+    setattr(lowerer, "sample", sample)
+    labels ← ["frame:fractional", "frame:rank"]
+    for index in range(2):
+        target ← targets[index]
+        if not functions.get(target) or len(functions[target].arguments) != 3:
+            raise UnsupportedError("frame_callback_arity", target)
+        assembler.label(labels[index])
+        assembler.rel32(b"\xe9", "function:" + target, "jmp " + target)
+        lowerer.pending.append(target)
+
+    while lowerer.pending:
+        name ∈ str ← lowerer.pending.pop(0)
+        function ← functions[name]
+        live ← set(function.arguments)
+        if len(live) != len(function.arguments):
+            raise UnsupportedError("duplicate_argument", name)
+        check_scope(function.body, live)
+        lowerer.emit_function(name, entry=False)
+
+    graph ∈ TopologicalSorter ← TopologicalSorter()
+    rows ∈ list[PlanRow] ← lowerer.rows
+    for row in rows:
+        kind ∈ str ← row.realization
+        if kind == "direct_call":
+            graph.add(row.function, row.item)
+    try:
+        graph.prepare()
+    except CycleError as error:
+        raise UnsupportedError("recursive_call", str(error)) from error
