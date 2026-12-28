@@ -1,0 +1,331 @@
+"""Direct Linux x86-64 runtime for the checked idric:luma_blocks_16 action.
+
+rbp anchors the 560-byte request area and rbx the reference plane.
+r12..r15 survive scalar callbacks. Stack offsets below are hexadecimal:
+00 width, 04 height, 08 stride, 0c x, 10 y, 14 dx, 18 dy, 1c radius/phase,
+20 best dx, 24 best dy, 28 SAD, 2c packed prediction, 130 packed target.
+"""
+import hashlib
+import sys
+from builtins import ValueError
+from pathlib import Path
+from backend.elf64 import write_elf
+from backend.idric_x86 import Assembler, CheckedArtifact, parse_checked_artifact
+from backend.frame_callbacks import emit_callbacks
+
+
+assembler ∈ Assembler ← Assembler()
+
+
+def op(encoding ∈ str, instruction ∈ str) → None:
+    raw ∈ bytes ← bytes.fromhex(encoding)
+    assembler.emit(raw, instruction)
+
+
+def label(name ∈ str) → None:
+    assembler.label("frame:" + name)
+
+
+def branch(condition ∈ str, destination ∈ str) → None:
+    codes ← {"call": "e8", "jmp": "e9", "je": "0f84", "jne": "0f85",
+             "ja": "0f87", "jb": "0f82", "js": "0f88", "jge": "0f8d",
+             "jle": "0f8e"}
+    prefix ∈ bytes ← bytes.fromhex(codes[condition])
+    assembler.rel32(prefix, "frame:" + destination, condition + " frame:" + destination)
+
+
+def transfers() → None:
+    # For stdin and stdout the file descriptor equals the syscall number.
+    # Only an untouched 20-byte query can end with a clean EOF.
+    label("read")
+    op("31 ff", "xor edi,edi")
+    branch("jmp", "transfer")
+    label("write")
+    op("bf 01 00 00 00", "mov edi,1")
+    label("transfer")
+    op("41 89 d0", "mov r8d,edx")
+    label("retry")
+    op("89 f8", "mov eax,edi")
+    op("0f 05", "syscall")
+    op("48 83 f8 fc", "cmp rax,-4 ; interrupted")
+    branch("je", "retry")
+    op("48 85 c0", "test rax,rax")
+    branch("js", "fail")
+    branch("je", "eof")
+    op("48 01 c6", "add rsi,rax")
+    op("29 c2", "sub edx,eax")
+    branch("jne", "retry")
+    op("c3", "ret")
+    label("eof")
+    op("83 fa 14", "cmp edx,20")
+    branch("jne", "fail")
+    op("44 39 c2", "cmp edx,r8d")
+    branch("jne", "fail")
+    op("31 ff", "xor edi,edi")
+    branch("jmp", "exit")
+    label("fail")
+    op("bf 01 00 00 00", "mov edi,1")
+    label("exit")
+    op("b8 3c 00 00 00", "mov eax,60")
+    op("0f 05", "syscall ; exit")
+
+
+def reference_plane() → None:
+    label("start")
+    op("48 81 ec 30 02 00 00", "sub rsp,560")
+    op("48 89 e5", "mov rbp,rsp")
+    op("48 89 ee", "mov rsi,rbp")
+    op("ba 0c 00 00 00", "mov edx,12")
+    branch("call", "read")
+    for displacement in ["00", "04"]:
+        op("8b 45 " + displacement, "mov eax,[rbp+0x" + displacement + "]")
+        op("83 e8 10", "sub eax,16")
+        op("3d f0 0f 00 00", "cmp eax,4096-16")
+        branch("ja", "fail")
+    op("8b 75 08", "mov esi,[rbp+8]")
+    op("3b 75 00", "cmp esi,[rbp]")
+    branch("jb", "fail")
+    op("81 fe 00 20 00 00", "cmp esi,8192")
+    branch("ja", "fail")
+    op("0f af 75 04", "imul esi,[rbp+4] ; at most 32 MiB")
+    op("31 ff", "xor edi,edi")
+    op("ba 03 00 00 00", "mov edx,3 ; read/write")
+    op("41 ba 22 00 00 00", "mov r10d,34 ; private anonymous")
+    op("49 c7 c0 ff ff ff ff", "mov r8,-1")
+    op("45 31 c9", "xor r9d,r9d")
+    op("b8 09 00 00 00", "mov eax,9")
+    op("0f 05", "syscall ; mmap")
+    op("48 85 c0", "test rax,rax")
+    branch("js", "fail")
+    op("48 89 c3", "mov rbx,rax")
+    op("89 f2", "mov edx,esi")
+    op("48 89 de", "mov rsi,rbx")
+    branch("call", "read")
+
+
+def requests() → None:
+    label("query")
+    op("48 8d 75 0c", "lea rsi,[rbp+12]")
+    op("ba 14 00 00 00", "mov edx,20")
+    branch("call", "read")
+    op("8b 45 00", "mov eax,[rbp]")
+    op("83 e8 10", "sub eax,16")
+    op("3b 45 0c", "cmp eax,[rbp+12]")
+    branch("jb", "fail")
+    op("8b 45 04", "mov eax,[rbp+4]")
+    op("83 e8 10", "sub eax,16")
+    op("3b 45 10", "cmp eax,[rbp+16]")
+    branch("jb", "fail")
+    op("8b 45 1c", "mov eax,[rbp+28]")
+    op("83 f8 ff", "cmp eax,-1")
+    branch("je", "known")
+    op("83 f8 20", "cmp eax,32")
+    branch("ja", "fail")
+    op("48 83 7d 14 00", "cmp qword [rbp+20],0 ; both displacements")
+    branch("jne", "fail")
+    op("48 8d b5 30 01 00 00", "lea rsi,[rbp+304]")
+    op("ba 00 01 00 00", "mov edx,256")
+    branch("call", "read")
+    branch("jmp", "search")
+    label("known")
+    for displacement in ["14", "18"]:
+        op("8b 45 " + displacement, "mov eax,[rbp+0x" + displacement + "]")
+        op("0f bf c8", "movsx ecx,ax")
+        op("39 c8", "cmp eax,ecx")
+        branch("jne", "fail")
+    op("48 8b 45 14", "mov rax,[rbp+20]")
+    op("48 89 45 20", "mov [rbp+32],rax")
+    op("c7 45 28 ff ff ff ff", "mov dword [rbp+40],-1")
+    branch("jmp", "predict")
+
+
+def sample() → None:
+    # Clip signed i64 coordinates before multiplication, even for an
+    # out-of-picture block. Only the visible rectangle can supply pixels.
+    label("sample")
+    op("31 c0", "xor eax,eax")
+    op("48 85 ff", "test rdi,rdi")
+    op("48 0f 48 f8", "cmovs rdi,rax")
+    op("48 85 f6", "test rsi,rsi")
+    op("48 0f 48 f0", "cmovs rsi,rax")
+    op("8b 4d 04", "mov ecx,[rbp+4]")
+    op("ff c9", "dec ecx")
+    op("48 39 cf", "cmp rdi,rcx")
+    op("48 0f 4f f9", "cmovg rdi,rcx")
+    op("8b 4d 00", "mov ecx,[rbp]")
+    op("ff c9", "dec ecx")
+    op("48 39 ce", "cmp rsi,rcx")
+    op("48 0f 4f f1", "cmovg rsi,rcx")
+    op("0f af 7d 08", "imul edi,[rbp+8]")
+    op("01 f7", "add edi,esi")
+    op("0f b6 04 3b", "movzx eax,byte [rbx+rdi]")
+    op("c3", "ret")
+
+def motion_search() → None:
+    # Visit offsets (r13d,r12d) in raster order. A single unsigned test
+    # per coordinate also rejects negative block origins.
+    label("search")
+    op("c7 45 28 ff ff ff ff", "mov dword [rbp+40],-1 ; no incumbent")
+    op("44 8b 6d 1c", "mov r13d,[rbp+28]")
+    op("41 f7 dd", "neg r13d")
+    label("candidate_row")
+    op("44 8b 65 1c", "mov r12d,[rbp+28]")
+    op("41 f7 dc", "neg r12d")
+    label("candidate")
+    op("8b 75 0c", "mov esi,[rbp+12]")
+    op("44 01 e6", "add esi,r12d")
+    op("8b 45 00", "mov eax,[rbp]")
+    op("83 e8 10", "sub eax,16")
+    op("39 c6", "cmp esi,eax")
+    branch("ja", "next")
+    op("8b 7d 10", "mov edi,[rbp+16]")
+    op("44 01 ef", "add edi,r13d")
+    op("8b 45 04", "mov eax,[rbp+4]")
+    op("83 e8 10", "sub eax,16")
+    op("39 c7", "cmp edi,eax")
+    branch("ja", "next")
+    op("0f af 7d 08", "imul edi,[rbp+8]")
+    op("01 fe", "add esi,edi")
+    op("48 01 de", "add rsi,rbx")
+    op("48 8d bd 30 01 00 00", "lea rdi,[rbp+304]")
+    op("8b 55 08", "mov edx,[rbp+8]")
+    op("b9 10 00 00 00", "mov ecx,16")
+    op("66 0f ef d2", "pxor xmm2,xmm2")
+    label("sad")
+    op("f3 0f 6f 06", "movdqu xmm0,[rsi]")
+    op("f3 0f 6f 0f", "movdqu xmm1,[rdi]")
+    op("66 0f f6 c1", "psadbw xmm0,xmm1")
+    op("66 0f d4 d0", "paddq xmm2,xmm0")
+    op("48 01 d6", "add rsi,rdx")
+    op("48 83 c7 10", "add rdi,16")
+    op("ff c9", "dec ecx")
+    branch("jne", "sad")
+    # Each half contributes up to 16 × 8 × 255. Keep both lanes.
+    op("66 0f 6f c2", "movdqa xmm0,xmm2")
+    op("66 0f 73 d8 08", "psrldq xmm0,8")
+    op("66 0f d4 d0", "paddq xmm2,xmm0")
+    op("66 41 0f 7e d6", "movd r14d,xmm2")
+    op("44 89 f7", "mov edi,r14d")
+    op("49 63 f5", "movsxd rsi,r13d")
+    op("49 63 d4", "movsxd rdx,r12d")
+    branch("call", "rank")
+    op("83 7d 28 ff", "cmp dword [rbp+40],-1")
+    branch("je", "improve")
+    op("4c 39 f8", "cmp rax,r15")
+    branch("jge", "next")
+    label("improve")
+    op("49 89 c7", "mov r15,rax")
+    op("44 89 75 28", "mov [rbp+40],r14d")
+    op("44 89 e0", "mov eax,r12d")
+    op("c1 e0 02", "shl eax,2")
+    op("89 45 20", "mov [rbp+32],eax")
+    op("44 89 e8", "mov eax,r13d")
+    op("c1 e0 02", "shl eax,2")
+    op("89 45 24", "mov [rbp+36],eax")
+    label("next")
+    op("41 ff c4", "inc r12d")
+    op("44 3b 65 1c", "cmp r12d,[rbp+28]")
+    branch("jle", "candidate")
+    op("41 ff c5", "inc r13d")
+    op("44 3b 6d 1c", "cmp r13d,[rbp+28]")
+    branch("jle", "candidate_row")
+
+
+def prediction() → None:
+    # Floor division is essential here. For example, -1 quarter-pel
+    # decomposes into origin -1 and fractional phase +3.
+    label("predict")
+    op("44 8b 75 20", "mov r14d,[rbp+32]")
+    op("44 8b 7d 24", "mov r15d,[rbp+36]")
+    op("44 89 f0", "mov eax,r14d")
+    op("83 e0 03", "and eax,3")
+    op("44 89 f9", "mov ecx,r15d")
+    op("83 e1 03", "and ecx,3")
+    op("8d 04 88", "lea eax,[rax+rcx*4]")
+    op("89 45 1c", "mov [rbp+28],eax ; phase")
+    op("41 c1 fe 02", "sar r14d,2")
+    op("41 c1 ff 02", "sar r15d,2")
+    op("44 03 75 0c", "add r14d,[rbp+12]")
+    op("44 03 7d 10", "add r15d,[rbp+16]")
+    op("85 c0", "test eax,eax")
+    branch("jne", "pixels")
+    op("8b 45 00", "mov eax,[rbp]")
+    op("83 e8 10", "sub eax,16")
+    op("41 39 c6", "cmp r14d,eax")
+    branch("ja", "pixels")
+    op("8b 45 04", "mov eax,[rbp+4]")
+    op("83 e8 10", "sub eax,16")
+    op("41 39 c7", "cmp r15d,eax")
+    branch("ja", "pixels")
+    # Interior integer displacement. One unaligned XMM transfer per row.
+    op("8b 55 08", "mov edx,[rbp+8]")
+    op("44 89 fe", "mov esi,r15d")
+    op("0f af f2", "imul esi,edx")
+    op("44 01 f6", "add esi,r14d")
+    op("48 01 de", "add rsi,rbx")
+    op("48 8d 7d 2c", "lea rdi,[rbp+44]")
+    op("b9 10 00 00 00", "mov ecx,16")
+    label("copy")
+    op("f3 0f 6f 06", "movdqu xmm0,[rsi]")
+    op("f3 0f 7f 07", "movdqu [rdi],xmm0")
+    op("48 01 d6", "add rsi,rdx")
+    op("48 83 c7 10", "add rdi,16")
+    op("ff c9", "dec ecx")
+    branch("jne", "copy")
+    branch("jmp", "response")
+    label("pixels")
+    op("45 31 e4", "xor r12d,r12d ; pixel index")
+    label("pixel")
+    op("44 89 e7", "mov edi,r12d")
+    op("c1 ef 04", "shr edi,4")
+    op("44 01 ff", "add edi,r15d")
+    op("48 63 ff", "movsxd rdi,edi")
+    op("44 89 e6", "mov esi,r12d")
+    op("83 e6 0f", "and esi,15")
+    op("44 01 f6", "add esi,r14d")
+    op("48 63 f6", "movsxd rsi,esi")
+    op("8b 55 1c", "mov edx,[rbp+28]")
+    op("85 d2", "test edx,edx")
+    branch("je", "edge_copy")
+    branch("call", "fractional")
+    op("48 3d ff 00 00 00", "cmp rax,255")
+    branch("ja", "fail")
+    branch("jmp", "store")
+    label("edge_copy")
+    branch("call", "sample")
+    label("store")
+    op("42 88 44 25 2c", "mov [rbp+r12+44],al")
+    op("41 ff c4", "inc r12d")
+    op("41 81 fc 00 01 00 00", "cmp r12d,256")
+    branch("jne", "pixel")
+    label("response")
+    op("48 8d 75 20", "lea rsi,[rbp+32]")
+    op("ba 0c 01 00 00", "mov edx,268")
+    branch("call", "write")
+    branch("jmp", "query")
+
+
+def compile_frame(handoff ∈ str, source ∈ str, output ∈ str, listing ∈ str) → None:
+    artifact ∈ CheckedArtifact ← parse_checked_artifact(Path(handoff))
+    actual ∈ str ← hashlib.sha256(Path(source).read_bytes()).hexdigest()
+    recorded ∈ str ← artifact.source_sha256
+    if actual != recorded:
+        raise ValueError("frame source digest mismatch")
+    reference_plane()
+    requests()
+    motion_search()
+    prediction()
+    transfers()
+    sample()
+    emit_callbacks(assembler, artifact)
+    result ∈ tuple[bytes, str] ← assembler.finish()
+    image ∈ bytes ← write_elf(result[0])
+    Path(output).write_bytes(image)
+    Path(output).chmod(0o755)
+    Path(listing).write_text(result[1])
+
+
+arguments ∈ list[str] ← sys.argv
+if len(arguments) != 5:
+    raise ValueError("expected handoff, source, output ELF and instruction listing")
+compile_frame(arguments[1], arguments[2], arguments[3], arguments[4])

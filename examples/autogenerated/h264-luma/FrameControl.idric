@@ -1,0 +1,21 @@
+module FrameControl
+
+-- Exercise the action independently of the names and math in H264Motion.
+%foreign "idric:luma_at_edge"
+read_luma : Int → Int → Int
+
+probe : Int → Int → Int → Int
+probe row column 1 = read_luma row column + 1
+probe row column 2 = prim__shr_Int (read_luma row column) 64
+-- A sample of 4 would silently wrap to the valid byte 0 without a guard.
+probe row column 3 = read_luma row column × 4611686018427387904
+probe row column _ = 256
+
+first_minimum : Int → Int → Int → Int
+first_minimum cost _ _ = cost
+
+%foreign "idric:luma_blocks_16"
+run_probes : (Int → Int → Int → Int) → (Int → Int → Int → Int) → PrimIO ()
+
+main : IO ()
+main = primIO (run_probes probe first_minimum)

@@ -120,8 +120,9 @@ None.
 
 ## Idriç language work exposed
 
-Full frame input needs indexed reference-picture storage. A future acceptance
-test should vary a runtime plane and stride without recompiling the program.
+The [runtime program](runtime.md) exercises indexed reference-picture
+storage and varies the plane and stride without recompiling. Its frame
+action is specific to luma blocks. General arrays remain separate work.
 
 ## Evidence boundary
 
