@@ -1,0 +1,8 @@
+module UnsupportedProduct
+
+%export "arm-thumb:unsigned_product"
+unsigned_product : Bits32 → Bits32 → Bits32
+unsigned_product left right = left * right
+
+main : IO ()
+main = pure ()

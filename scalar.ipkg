@@ -1,0 +1,7 @@
+package idric_a64_scalar
+version = 0.1.0
+sourcedir = "src"
+depends = idris2
+modules = Main
+main = Main
+executable = idric-a64
