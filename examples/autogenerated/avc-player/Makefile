@@ -25,3 +25,5 @@ generate: $(DECODER) $(STRUCTURED) $(EMITTER)
 
 verify: generate
 	cmp decode_picture.S build/first.S
+
+include check.mk

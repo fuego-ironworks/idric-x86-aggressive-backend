@@ -59,3 +59,14 @@ writable output extents in the program. A one-byte-short output should
 then be rejected before any store. The current caller allocates exact
 buffers. The decoder handles a fixed subset with DC-only corrections,
 whole-sample motion and a single reference. No physical phone was tested.
+
+## Rejection and calling convention test
+
+Run `make check` in this example with ARM_CLANG and QEMU_A64 set to
+the assembler driver and qemu-aarch64. The test caller places the
+reference exactly at 0x100000000. A valid 300-block skip must copy all
+115,200 bytes, with guard words intact. Missing reference, 301 skipped
+blocks, absent stop bit and a one-byte truncation must fail and restore
+SP and x18. The Cortex-A53 run passed. Truncating the pointer, changing
+the restored stack, overwriting x18 or corrupting the guard each made
+the test fail.
