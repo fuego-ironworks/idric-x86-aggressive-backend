@@ -1,0 +1,10 @@
+module ExitPath
+
+import System
+
+main : IO ()
+main = do
+  arguments ← getArgs
+  case arguments of
+    [_, path] ⇒ if path == "" then exitWith (ExitFailure 66) else putChar 'Y'
+    _ ⇒ exitWith (ExitFailure 64)

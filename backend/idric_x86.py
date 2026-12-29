@@ -107,6 +107,8 @@ ARGUMENT_COUNT_FFI = ('Foreign call ["scheme:blodwen-arg-count", '
 ARGUMENT_AT_FFI = ('Foreign call ["scheme:blodwen-arg", '
                    '"C:idris2_getArg, libidris2_support, idris_support.h", '
                    '"node:lambda:n => process.argv[n + 1]"] [Int, %World] -> IORes String')
+PROCESS_EXIT_FFI = ('Foreign call ["C:exit, libc 6", "node:lambda:c => process.exit(c)"] '
+                    '[Int, %World] -> IORes Unit')
 PUT_CHAR_FFI = ('Foreign call ["C:putchar,libc 6", "node:lambda:x=>process.stdout.write(x)", '
                 '"browser:lambda:x=>console.log(x)"] [Char, %World] -> IORes Unit')
 
@@ -574,11 +576,12 @@ class KnownClosureSpecializer:
     def __init__(self, functions: Mapping[str, FunctionDef], entry: str,
                  constructors: Mapping[str, int] | None = None,
                  argument_primitives: Mapping[str, str] | None = None,
-                 *, put_char_declaration: str | None = None):
+                 *, put_char_declaration: str | None = None, exit_declaration: str | None = None):
         self.functions = functions
         self.constructors = {} if constructors is None else constructors
         self.argument_primitives = argument_primitives or {}
         self.put_char_declaration = put_char_declaration
+        self.exit_declaration = exit_declaration
         self.entry = entry
         self.next_variable = max(functions[entry].arguments, default=-1) + 1
         arguments = functions[entry].arguments
@@ -628,6 +631,10 @@ class KnownClosureSpecializer:
     def arity(self, target: str) -> int:
         # Both direct calls and partial applications pass this check. A
         # familiar name alone cannot justify emitting a write syscall.
+        if target == "System.prim__exit":
+            if self.exit_declaration != PROCESS_EXIT_FFI:
+                raise UnsupportedError("unsupported_exit_declaration", target)
+            return 2
         if target == "Prelude.IO.prim__putChar":
             if self.put_char_declaration != PUT_CHAR_FFI:
                 raise UnsupportedError("unsupported_putchar_declaration", target)
@@ -661,6 +668,12 @@ class KnownClosureSpecializer:
                 return self.bind(bindings, ArgumentCount())
             index = self.scalar(arguments[0], target + " index")
             return KnownArgument(self.bind(bindings, ArgumentAt(index)))
+        if target == "System.prim__exit":
+            if not isinstance(arguments[1], Erased):
+                raise UnsupportedError("invalid_world_argument", target)
+            status = self.scalar(arguments[0], target + " status")
+            self.changed = True
+            return self.bind(bindings, Call(target, (status, self.world)))
         if target == "Prelude.IO.prim__putChar":
             byte = self.scalar(arguments[0], target + " character")
             # The world slot is not observable by this particular native
@@ -1272,6 +1285,13 @@ class ExactRangeProof:
             raise UnsupportedError("unsupported_operation", expression.name)
         if isinstance(expression, Call):
             arguments = [self.expression(item, environment, where) for item in expression.arguments]
+            if expression.name == "System.prim__exit":
+                if len(arguments) != 2:
+                    raise ArtifactError("exit_arity", str(len(arguments)))
+                status = self.scalar(arguments[0], where)
+                if status.low < 0 or status.high > 255:
+                    raise UnsupportedError("exit_status_not_one_byte", f"{where}: {status}")
+                return IntRange(0, 0)
             if expression.name == "Prelude.IO.prim__putChar":
                 if len(arguments) != 2:
                     raise ArtifactError("putchar_arity", str(len(arguments)))
@@ -1453,6 +1473,7 @@ class Lowerer:
         self.rows: list[PlanRow] = []
         self.case_number = 0
         self.write_count = 0
+        self.has_explicit_exit = False
         self.needs_write_failure = False
         self.needs_argument_failure = False
         self.argument_literals: dict[bytes, str] = {}
@@ -1602,6 +1623,18 @@ class Lowerer:
 
     def emit_call(self, frame: Frame, call: Call) -> None:
         self.require_atoms(call.arguments, call.name)
+        if call.name == "System.prim__exit":
+            if len(call.arguments) != 2:
+                raise ArtifactError("exit_arity", str(len(call.arguments)))
+            self.load(frame, call.arguments[0], RDI)
+            exit_number = 1 if self.target == "netbsd-x86_64" else 60
+            self.assembler.emit(_mov_immediate(RAX, exit_number), f"mov rax, {exit_number} ; SYS_exit")
+            self.assembler.emit(b"\x0f\x05", "syscall ; explicit process exit")
+            self.assembler.emit(b"\x0f\x0b", "ud2 ; exit must not return")
+            self.rows.append(PlanRow(frame.function.name, "exit", self.target + "_syscall",
+                                     "checked one-byte process status"))
+            self.has_explicit_exit = True
+            return
         if call.name == "Prelude.IO.prim__putChar":
             if len(call.arguments) != 2:
                 raise ArtifactError("putchar_arity", str(len(call.arguments)))
@@ -1709,8 +1742,8 @@ class Lowerer:
         self.emit_function(entry, entry=True)
         while self.pending:
             self.emit_function(self.pending.pop(0), entry=False)
-        if self.write_count == 0:
-            raise UnsupportedError("no_observable_output", "supported baseline requires checked putChar")
+        if self.write_count == 0 and not self.has_explicit_exit:
+            raise UnsupportedError("no_observable_output", "expected checked putChar or exit")
         if self.needs_argument_failure:
             self.assembler.label("process:invalid_argument")
             self.assembler.emit(_mov_immediate(RDI, 2), "mov rdi, 2 ; argument index out of bounds")
@@ -1753,9 +1786,11 @@ def make_scalar_plan(artifact: CheckedArtifact) -> tuple[dict[str, FunctionDef],
             constructors[name] = int(match[1])
     primitives = {name: definition for name, definition in artifact.definitions
                   if definition in (ARGUMENT_COUNT_FFI, ARGUMENT_AT_FFI)}
-    declaration = dict(artifact.definitions).get("Prelude.IO.prim__putChar")
+    declarations = dict(artifact.definitions)
+    output = declarations.get("Prelude.IO.prim__putChar")
+    process_exit = declarations.get("System.prim__exit")
     first = KnownClosureSpecializer(
-        functions, entry, constructors, primitives, put_char_declaration=declaration,
+        functions, entry, constructors, primitives, put_char_declaration=output, exit_declaration=process_exit,
     )
     try:
         specialized = first.run()
@@ -1763,7 +1798,7 @@ def make_scalar_plan(artifact: CheckedArtifact) -> tuple[dict[str, FunctionDef],
         if exc.code != "recursive_call" or set(primitives.values()) != {ARGUMENT_COUNT_FFI, ARGUMENT_AT_FFI}:
             raise
         retry = ArgumentListSpecializer(
-            functions, entry, constructors, primitives, put_char_declaration=declaration,
+            functions, entry, constructors, primitives, put_char_declaration=output, exit_declaration=process_exit,
         )
         retry.budget = first.budget
         retry.parsed = first.parsed

@@ -11,7 +11,7 @@ test "$(git -C "$compiler_repo" rev-parse HEAD)" = "$pin"
 mkdir -p "$out"
 printf 'compiler\t%s\nbackend\t%s\nbaseline\t%s\n' "$pin" "$(git rev-parse HEAD)" "$baseline" > "$out/revisions.tsv"
 # The reduced callback is generated first, exactly as in compiler PR #158.
-for name in OrderedClosure OrderedDirect OrderedNamed ReversedClosure CapturedClosure ConstructorCallbacks ListPath Prefix PairMatch; do
+for name in OrderedClosure OrderedDirect OrderedNamed ReversedClosure CapturedClosure ConstructorCallbacks ListPath Prefix PairMatch ExitImmediate ExitPath; do
   source="$root/fixtures/closures/$name.idric"
   "$compiler_repo/_/edric" --emit-one-step "$source" -o "$out/$name.one-step"
   "$compiler_repo/_/edric" --emit-one-step "$source" -o "$out/$name.repeat.one-step"
@@ -31,6 +31,7 @@ old=$(mktemp -d)
 trap 'git worktree remove --force "$old" >/dev/null 2>&1 || true; rmdir "$old" 2>/dev/null || true' EXIT
 git worktree add --detach "$old" "$baseline"
 status=0
+IDRIC_EXIT_HANDOFFS="$out" python3 -m unittest discover -s tests -p 'test_checked_exit.py' -v || status=1
 IDRIC_ARGUMENT_LIST_HANDOFFS="$out" python3 -m unittest discover -s tests -p 'test_argument_lists.py' -v || status=1
 PYTHONPATH="$root" python3 scripts/check_process_arguments.py "$compiler_repo" "$out/process-arguments" || status=1
 while read -r name expected; do
@@ -127,7 +128,7 @@ for target in linux-x86_64 netbsd-x86_64; do
   if ! grep -F $'result\tREJECTED\tunsupported_one_step_expression\t[__]' "$before"; then
     echo "Unexpected baseline file frontier: $target" >&2; status=1
   fi
-  if ! grep -Fx $'result\tREJECTED\tunsupported_call\tSystem.prim__exit' "$after"; then
+  if ! grep -Fx $'result\tREJECTED\tclosure_case_result\tPrelude.Interfaces.when' "$after"; then
     echo "Unexpected file frontier after argument traversal: $target" >&2; status=1
   fi
 done

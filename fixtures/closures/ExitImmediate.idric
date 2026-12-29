@@ -1,0 +1,9 @@
+module ExitImmediate
+
+import System
+
+main : IO ()
+main = do
+  putChar '!'
+  exitWith (ExitFailure 74)
+  putChar 'X'
