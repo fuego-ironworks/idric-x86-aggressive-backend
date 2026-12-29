@@ -1,0 +1,146 @@
+"""Compare ARM fixture expectations with pinned x86 native and reference code."""
+from builtins import AssertionError, RuntimeError, abs, max, range
+from pathlib import Path
+import hashlib
+import platform
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+
+arm_pin ← "0a71c5ea3c40528ed49e7afbfcfaf38737f7a33e"
+x86_pin ← "51f0e87e6686665d83c285484f056c03fc3ae47f"
+
+def pinned(repo ∈ str, revision ∈ str, name ∈ str, digest ∈ str) → bytes:
+    blob ∈ bytes ← subprocess.check_output(["git", "-C", repo, "show", revision + ":" + name])
+    if str(hashlib.sha256(blob).hexdigest()) != digest:
+        raise RuntimeError("wrong bytes for " + name)
+    return blob
+
+def require(condition ∈ bool, detail ∈ str) → None:
+    if not condition:
+        raise AssertionError(detail)
+
+if len(sys.argv) != 3:
+    raise RuntimeError("expected the ARM and x86 repository directories")
+if str(platform.system()) != "Linux" or str(platform.machine()) != "x86_64":
+    raise RuntimeError("generated images require Linux x86_64")
+args ∈ list[str] ← sys.argv
+arm_repo ∈ str ← args[1]
+x86_repo ∈ str ← args[2]
+arm ∈ str ← pinned(arm_repo, arm_pin, "tests/arm/scalar_selftest.S", "92c415d7aad7604d91205b2fb76f5f32d540b2c4f200200386c14fd47f97ab2f").decode()
+scratch ∈ object ← tempfile.TemporaryDirectory()
+root ∈ Path ← Path(scratch.name)
+root.joinpath("backend").mkdir()
+root.joinpath("backend/__init__.py").touch()
+root.joinpath("backend/elf64.py").write_bytes(pinned(x86_repo, x86_pin, "backend/elf64.py", "b8fd671d3a811c672de483e34064a54c7f3f23a5913de0fb0c3ddc9bdf5c0b89"))
+root.joinpath("backend/small_scalars.py").write_bytes(pinned(x86_repo, x86_pin, "backend/small_scalars.py", "10b456e01faa4454b2d637ccd1f9cd6c7034b413073cf0f06a6e40c77cc4de2a"))
+root.joinpath("test_small_scalars.py").write_bytes(pinned(x86_repo, x86_pin, "tests/test_small_scalars.py", "29de350175944fe1dce4851ab8582a2d46fd407e81b6e86fc6eb0fd0a77d6f6a"))
+sys.path.insert(0, str(root))
+# Foreign modules below are the x86 backend and its existing test launcher.
+from test_small_scalars import OFP8_E4M3, OFP8_E5M2, build_float_binary_elf, run_elf
+
+from backend.small_scalars import X86Scalar, _emit_quantize, _emit_write_result
+from backend.elf64 import write_elf
+
+def codebook(name ∈ str) → object:
+    if name == "e4m3":
+        return OFP8_E4M3
+    if name == "e5m2":
+        return OFP8_E5M2
+    raise RuntimeError("invalid format")
+
+def native(name ∈ str, left ∈ int, right ∈ int, op ∈ str) → int:
+    image ∈ bytes ← build_float_binary_elf(codebook(name), left, right, op, saturating=True)
+    out ∈ bytes ← run_elf(image)
+    require(len(out) == 1, "expected one byte")
+    return int(out[0])
+
+def native_encode(name ∈ str, raw_f32_bits ∈ int) → int:
+    machine ∈ X86Scalar ← X86Scalar()
+    machine.mov_eax(raw_f32_bits)
+    machine.movd_xmm0_eax()
+    _emit_quantize(machine, codebook(name), saturating=True)
+    _emit_write_result(machine, 1)
+    payload ∈ bytes ← run_elf(write_elf(machine.finish()))
+    require(len(payload) == 1, "expected one encoded byte")
+    return int(payload[0])
+
+def byte(n ∈ int) → str:
+    return str("0x{:02x}".format(n))
+
+def line(fields ∈ list[str]) → None:
+    print("\t".join(fields))
+
+line(["kind", "format", "operation", "input", "expected", "observed", "result"])
+ops ∈ list[list[str]] ← re.findall(r"movs\s+r0, #(0x\w+)\s+movs\s+r1, #(0x\w+)\s+bl\s+(e4m3|e5m2)_(add|sub|mul|div)_test\s+cmp\s+r0, #(0x\w+)", arm)
+require(len(ops) == 8, "ARM arithmetic fixture count")
+for row in ops:
+    form ∈ str ← str(row[2])
+    operation ∈ str ← str(row[3])
+    expected ∈ int ← int(row[4], 16)
+    actual ∈ int ← native(form, int(row[0], 16), int(row[1], 16), operation)
+    require(actual == expected, str(row))
+    line(["native", form, operation, str(row[0]) + "," + str(row[1]), byte(expected), byte(actual), "equal"])
+
+conversions ∈ list[list[str]] ← re.findall(r"ldr\s+r0, =(0x\w+)\s+bl\s+f32_to_(e4m3|e5m2)_test\s+cmp\s+r0, #(0x\w+|0)\s+", arm)
+require(len(conversions) == 14, "ARM conversion fixture count")
+different ← 0
+for item in conversions:
+    name ∈ str ← str(item[1])
+    source ∈ str ← str(item[0])
+    raw ∈ int ← int(item[2], 16)
+    readout ∈ tuple[float] ← struct.unpack("<f", struct.pack("<I", int(source, 16)))
+    value ∈ float ← readout[0]
+    encoded ∈ int ← codebook(name).encode_f32(value, saturating=True)
+    direct ∈ int ← native_encode(name, int(source, 16))
+    require(direct == encoded, "x86 machine and reference codec differ on " + str(item))
+    remark ← "equal"
+    if raw != encoded:
+        require(name == "e5m2" and source == "0x7fc00000" and raw == 126 and encoded == 125, str(item))
+        remark ← "NaN payload differs"
+        different ← different + 1
+    line(["native+reference", name, "encode", source, byte(raw), byte(direct), remark])
+require(different == 1, "unexpected NaN policy")
+
+# In minimum-subnormal units each successive binade doubles its spacing.
+# Compare 3 times the input with twice each candidate, keeping ties even.
+def independent(name ∈ str, bits ∈ int, maximum ∈ int, nan ∈ int, scale ∈ int) → None:
+    units ∈ list[int] ← [0]
+    for index in range(maximum):
+        shift ∈ int ← max(0, (index >> bits) - 1)
+        units.append(units[index] + (1 << shift))
+    total ← 0
+    ties ← 0
+    clamps ← 0
+    for negative in [0, 128]:
+        for payload in range(256):
+            magnitude ∈ int ← payload & 127
+            sign ∈ int ← (payload & 128) ^ negative
+            result ← nan
+            if magnitude <= maximum:
+                triple ∈ int ← 3 × units[magnitude]
+                if triple > 2 × units[maximum]:
+                    clamps ← clamps + 1
+                best ← 0
+                distance ← triple
+                for trial in range(1, maximum + 1):
+                    gap ∈ int ← abs(triple - 2 × units[trial])
+                    if gap == distance:
+                        ties ← ties + 1
+                    if gap < distance or (gap == distance and (trial & 1) == 0):
+                        distance ← gap
+                        best ← trial
+                result ← best | sign
+            elif magnitude < nan:
+                result ← maximum | sign
+            observed ∈ int ← native(name, payload, scale | negative, "mul")
+            require(observed == result, name + " " + byte(payload) + " times " + byte(scale | negative))
+            total ← total + 1
+    require(total == 512, "native test count")
+    line(["native", name, "mul", "all bytes x +/-1.5", "512", str(total), "equal, ties=" + str(ties) + ", finite clamps=" + str(clamps)])
+
+independent("e4m3", 3, 126, 127, 60)
+independent("e5m2", 2, 123, 125, 62)
+scratch.cleanup()
