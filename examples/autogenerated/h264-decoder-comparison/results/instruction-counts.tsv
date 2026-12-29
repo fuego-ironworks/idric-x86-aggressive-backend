@@ -1,0 +1,313 @@
+offset	count	instruction
+0000	1	sub rsp,128
+0007	1	mov rbp,rsp
+000a	2	mov rsi,rbp
+000d	2	mov edx,48
+0012	2	call frame:read
+0017	1	xor r12d,r12d
+001a	16	mov edi,r12d
+001d	16	shr edi,2 ; row
+0020	16	mov esi,r12d
+0023	16	and esi,3 ; column
+0026	16	call frame:map
+002b	16	movsxd rsi,eax
+002e	16	cmp rsi,rax
+0031	16	jne frame:fail
+0037	16	mov [rbp+4*r12+48],eax
+003c	16	movzx edi,byte [rbp+r12+32]
+0042	16	call frame:combine
+0047	16	cmp rax,255
+004d	16	ja frame:fail
+0053	16	mov [rbp+r12+112],al
+0058	16	inc r12d
+005b	16	cmp r12d,16
+005f	16	jne frame:cell
+0065	1	lea rsi,[rbp+48]
+0069	1	mov edx,80
+006e	1	call frame:write
+0073	1	jmp frame:block
+0078	256	cmp rdi,3
+007c	256	ja frame:fail
+0082	256	cmp rsi,3
+0086	256	ja frame:fail
+008c	256	lea eax,[rsi+4*rdi]
+008f	256	movsx rax,word [rbp+2*rax]
+0095	256	ret
+0096	2	xor edi,edi
+0098	2	jmp frame:transfer
+009d	1	mov edi,1
+00a2	3	mov r8d,edx
+00a5	3	mov eax,edi
+00a7	3	syscall
+00a9	3	cmp rax,-4 ; interrupted
+00ad	3	je frame:retry
+00b3	3	test rax,rax
+00b6	3	js frame:fail
+00bc	3	je frame:eof
+00c2	2	add rsi,rax
+00c5	2	sub edx,eax
+00c7	2	jne frame:retry
+00cd	2	ret
+00ce	1	cmp edx,48
+00d1	1	jne frame:fail
+00d7	1	cmp edx,r8d
+00da	1	jne frame:fail
+00e0	1	xor edi,edi
+00e2	1	jmp frame:exit
+00e7	0	mov edi,1
+00ec	1	mov eax,60
+00f1	1	syscall ; exit
+00f3	16	jmp H264Transform.{main:0}
+00f8	16	jmp H264Transform.{main:1}
+00fd	16	sub rsp, 24 ; aligned frame for H264Transform.{main:0}
+0104	16	mov [rsp + 8], rdi ; actual argument home v1
+010c	16	mov [rsp + 0], rsi ; actual argument home v0
+0114	16	mov rdi, [rsp + 8] ; v1
+011c	16	mov rsi, [rsp + 0] ; v0
+0124	16	call H264Transform.residual
+0129	16	add rsp, 24
+0130	16	ret
+0131	16	sub rsp, 24 ; aligned frame for H264Transform.{main:1}
+0138	16	mov [rsp + 8], rdi ; actual argument home v1
+0140	16	mov [rsp + 0], rsi ; actual argument home v0
+0148	16	mov rdi, [rsp + 8] ; v1
+0150	16	mov rsi, [rsp + 0] ; v0
+0158	16	call H264Transform.reconstruct
+015d	16	add rsp, 24
+0164	16	ret
+0165	16	sub rsp, 120 ; aligned frame for H264Transform.residual
+016c	16	mov [rsp + 0], rdi ; actual argument home v0
+0174	16	mov [rsp + 8], rsi ; actual argument home v1
+017c	16	mov rax, 0
+0183	16	mov [rsp + 24], rax ; actual spill for v3
+018b	16	mov rdi, [rsp + 24] ; v3
+0193	16	mov rsi, [rsp + 8] ; v1
+019b	16	call H264Transform.horizontal
+01a0	16	mov [rsp + 56], rax ; actual spill for v7
+01a8	16	mov rax, 1
+01af	16	mov [rsp + 32], rax ; actual spill for v4
+01b7	16	mov rdi, [rsp + 32] ; v4
+01bf	16	mov rsi, [rsp + 8] ; v1
+01c7	16	call H264Transform.horizontal
+01cc	16	mov [rsp + 64], rax ; actual spill for v8
+01d4	16	mov rax, 2
+01db	16	mov [rsp + 40], rax ; actual spill for v5
+01e3	16	mov rdi, [rsp + 40] ; v5
+01eb	16	mov rsi, [rsp + 8] ; v1
+01f3	16	call H264Transform.horizontal
+01f8	16	mov [rsp + 72], rax ; actual spill for v9
+0200	16	mov rax, 3
+0207	16	mov [rsp + 48], rax ; actual spill for v6
+020f	16	mov rdi, [rsp + 48] ; v6
+0217	16	mov rsi, [rsp + 8] ; v1
+021f	16	call H264Transform.horizontal
+0224	16	mov [rsp + 80], rax ; actual spill for v10
+022c	16	mov rdi, [rsp + 0] ; v0
+0234	16	mov rsi, [rsp + 56] ; v7
+023c	16	mov rdx, [rsp + 64] ; v8
+0244	16	mov rcx, [rsp + 72] ; v9
+024c	16	mov r8, [rsp + 80] ; v10
+0254	16	call H264Transform.inverse_line
+0259	16	mov [rsp + 16], rax ; actual spill for v2
+0261	16	mov rax, 32
+0268	16	mov [rsp + 88], rax ; actual spill for v11
+0270	16	mov rax, [rsp + 16] ; v2
+0278	16	mov r11, [rsp + 88] ; v11
+0280	16	+Int rax, r11
+0283	16	jo frame:fail
+0289	16	mov [rsp + 96], rax ; actual spill for v12
+0291	16	mov rax, 6
+0298	16	mov [rsp + 104], rax ; actual spill for v13
+02a0	16	mov rax, [rsp + 96] ; v12
+02a8	16	mov rcx, [rsp + 104] ; v13
+02b0	16	cmp rcx, 63
+02b4	16	ja frame:fail
+02ba	16	sar rax, cl
+02bd	16	add rsp, 120
+02c4	16	ret
+02c5	16	sub rsp, 88 ; aligned frame for H264Transform.reconstruct
+02cc	16	mov [rsp + 0], rdi ; actual argument home v0
+02d4	16	mov [rsp + 8], rsi ; actual argument home v1
+02dc	16	mov rax, [rsp + 0] ; v0
+02e4	16	mov r11, [rsp + 8] ; v1
+02ec	16	+Int rax, r11
+02ef	16	jo frame:fail
+02f5	16	mov [rsp + 16], rax ; actual spill for v2
+02fd	16	mov rax, 0
+0304	16	mov [rsp + 24], rax ; actual spill for v3
+030c	16	mov rax, [rsp + 24] ; v3
+0314	16	mov [rsp + 32], rax ; actual spill for v4
+031c	16	mov rdi, [rsp + 16] ; v2
+0324	16	mov rsi, [rsp + 32] ; v4
+032c	16	call __idric_one_step_1
+0331	16	mov [rsp + 72], rax ; actual spill for v9
+0339	16	mov rax, [rsp + 72] ; v9
+0341	16	mov r11, 1
+0348	16	cmp rax, r11
+034b	16	je case:0:alt:0
+0351	16	mov r11, 0
+0358	16	cmp rax, r11
+035b	16	je case:0:alt:1
+0361	0	jmp case:0:default
+0366	0	mov rax, 0
+036d	0	jmp case:0:join
+0372	16	mov rax, 255
+0379	16	mov [rsp + 40], rax ; actual spill for v5
+0381	16	mov rax, [rsp + 40] ; v5
+0389	16	mov [rsp + 48], rax ; actual spill for v6
+0391	16	mov rdi, [rsp + 48] ; v6
+0399	16	mov rsi, [rsp + 16] ; v2
+03a1	16	call __idric_one_step_1
+03a6	16	mov [rsp + 64], rax ; actual spill for v8
+03ae	16	mov rax, [rsp + 64] ; v8
+03b6	16	mov r11, 1
+03bd	16	cmp rax, r11
+03c0	16	je case:1:alt:0
+03c6	16	mov r11, 0
+03cd	16	cmp rax, r11
+03d0	16	je case:1:alt:1
+03d6	0	jmp case:1:default
+03db	0	mov rax, 255
+03e2	0	mov [rsp + 56], rax ; actual spill for v7
+03ea	0	mov rax, [rsp + 56] ; v7
+03f2	0	jmp case:1:join
+03f7	16	mov rax, [rsp + 16] ; v2
+03ff	16	jmp case:1:join
+0404	0	ud2 ; compiler-marked unreachable case default
+0406	16	jmp case:0:join
+040b	0	ud2 ; compiler-marked unreachable case default
+040d	16	add rsp, 88
+0414	16	ret
+0415	64	sub rsp, 88 ; aligned frame for H264Transform.horizontal
+041c	64	mov [rsp + 0], rdi ; actual argument home v0
+0424	64	mov [rsp + 8], rsi ; actual argument home v1
+042c	64	mov rax, 0
+0433	64	mov [rsp + 16], rax ; actual spill for v2
+043b	64	mov rdi, [rsp + 0] ; v0
+0443	64	mov rsi, [rsp + 16] ; v2
+044b	64	call frame:sample
+0450	64	mov [rsp + 48], rax ; actual spill for v6
+0458	64	mov rax, 1
+045f	64	mov [rsp + 24], rax ; actual spill for v3
+0467	64	mov rdi, [rsp + 0] ; v0
+046f	64	mov rsi, [rsp + 24] ; v3
+0477	64	call frame:sample
+047c	64	mov [rsp + 56], rax ; actual spill for v7
+0484	64	mov rax, 2
+048b	64	mov [rsp + 32], rax ; actual spill for v4
+0493	64	mov rdi, [rsp + 0] ; v0
+049b	64	mov rsi, [rsp + 32] ; v4
+04a3	64	call frame:sample
+04a8	64	mov [rsp + 64], rax ; actual spill for v8
+04b0	64	mov rax, 3
+04b7	64	mov [rsp + 40], rax ; actual spill for v5
+04bf	64	mov rdi, [rsp + 0] ; v0
+04c7	64	mov rsi, [rsp + 40] ; v5
+04cf	64	call frame:sample
+04d4	64	mov [rsp + 72], rax ; actual spill for v9
+04dc	64	mov rdi, [rsp + 8] ; v1
+04e4	64	mov rsi, [rsp + 48] ; v6
+04ec	64	mov rdx, [rsp + 56] ; v7
+04f4	64	mov rcx, [rsp + 64] ; v8
+04fc	64	mov r8, [rsp + 72] ; v9
+0504	64	call H264Transform.inverse_line
+0509	64	add rsp, 88
+0510	64	ret
+0511	80	sub rsp, 120 ; aligned frame for H264Transform.inverse_line
+0518	80	mov [rsp + 0], rdi ; actual argument home v0
+0520	80	mov [rsp + 8], rsi ; actual argument home v1
+0528	80	mov [rsp + 16], rdx ; actual argument home v2
+0530	80	mov [rsp + 24], rcx ; actual argument home v3
+0538	80	mov [rsp + 32], r8 ; actual argument home v4
+0540	80	mov rax, [rsp + 8] ; v1
+0548	80	mov r11, [rsp + 24] ; v3
+0550	80	+Int rax, r11
+0553	80	jo frame:fail
+0559	80	mov [rsp + 40], rax ; actual spill for v5
+0561	80	mov rax, [rsp + 8] ; v1
+0569	80	mov r11, [rsp + 24] ; v3
+0571	80	-Int rax, r11
+0574	80	jo frame:fail
+057a	80	mov [rsp + 48], rax ; actual spill for v6
+0582	80	mov rax, 1
+0589	80	mov [rsp + 64], rax ; actual spill for v8
+0591	80	mov rax, [rsp + 16] ; v2
+0599	80	mov rcx, [rsp + 64] ; v8
+05a1	80	cmp rcx, 63
+05a5	80	ja frame:fail
+05ab	80	sar rax, cl
+05ae	80	mov [rsp + 72], rax ; actual spill for v9
+05b6	80	mov rax, [rsp + 72] ; v9
+05be	80	mov r11, [rsp + 32] ; v4
+05c6	80	-Int rax, r11
+05c9	80	jo frame:fail
+05cf	80	mov [rsp + 56], rax ; actual spill for v7
+05d7	80	mov rax, 1
+05de	80	mov [rsp + 88], rax ; actual spill for v11
+05e6	80	mov rax, [rsp + 32] ; v4
+05ee	80	mov rcx, [rsp + 88] ; v11
+05f6	80	cmp rcx, 63
+05fa	80	ja frame:fail
+0600	80	sar rax, cl
+0603	80	mov [rsp + 96], rax ; actual spill for v12
+060b	80	mov rax, [rsp + 16] ; v2
+0613	80	mov r11, [rsp + 96] ; v12
+061b	80	+Int rax, r11
+061e	80	jo frame:fail
+0624	80	mov [rsp + 80], rax ; actual spill for v10
+062c	80	mov rax, [rsp + 0] ; v0
+0634	80	mov r11, 0
+063b	80	cmp rax, r11
+063e	80	je case:2:alt:0
+0644	60	mov r11, 1
+064b	60	cmp rax, r11
+064e	60	je case:2:alt:1
+0654	40	mov r11, 2
+065b	40	cmp rax, r11
+065e	40	je case:2:alt:2
+0664	20	jmp case:2:default
+0669	20	mov rax, [rsp + 40] ; v5
+0671	20	mov r11, [rsp + 80] ; v10
+0679	20	+Int rax, r11
+067c	20	jo frame:fail
+0682	20	jmp case:2:join
+0687	20	mov rax, [rsp + 48] ; v6
+068f	20	mov r11, [rsp + 56] ; v7
+0697	20	+Int rax, r11
+069a	20	jo frame:fail
+06a0	20	jmp case:2:join
+06a5	20	mov rax, [rsp + 48] ; v6
+06ad	20	mov r11, [rsp + 56] ; v7
+06b5	20	-Int rax, r11
+06b8	20	jo frame:fail
+06be	20	jmp case:2:join
+06c3	20	mov rax, [rsp + 40] ; v5
+06cb	20	mov r11, [rsp + 80] ; v10
+06d3	20	-Int rax, r11
+06d6	20	jo frame:fail
+06dc	80	add rsp, 120
+06e3	80	ret
+06e4	32	sub rsp, 40 ; aligned frame for __idric_one_step_1
+06eb	32	mov [rsp + 0], rdi ; actual argument home v0
+06f3	32	mov [rsp + 8], rsi ; actual argument home v1
+06fb	32	mov rax, [rsp + 0] ; v0
+0703	32	mov r11, [rsp + 8] ; v1
+070b	32	cmp rax, r11
+070e	32	setcc al ; <Int
+0711	32	movzx rax, al
+0715	32	mov [rsp + 16], rax ; actual spill for v2
+071d	32	mov rax, [rsp + 16] ; v2
+0725	32	mov r11, 0
+072c	32	cmp rax, r11
+072f	32	je case:3:alt:0
+0735	0	jmp case:3:default
+073a	32	mov rax, 0
+0741	32	jmp case:3:join
+0746	0	mov rax, 1
+074d	32	add rsp, 40
+0754	32	ret
+total	11222	guest instructions including stream loop
+total	256	signed coefficient reads
+total	2640	explicit 64-bit stack loads
+total	2208	explicit 64-bit stack stores
+total	176	arithmetic right shifts
