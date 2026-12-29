@@ -1,0 +1,10 @@
+module Prefix
+
+import System
+
+main : IO ()
+main = do
+  args ← getArgs
+  case args of
+    _ :: second :: _ ⇒ if second == "" then putChar 'E' else putChar 'P'
+    _ ⇒ putChar '-'

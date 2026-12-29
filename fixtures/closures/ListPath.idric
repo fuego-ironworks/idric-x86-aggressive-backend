@@ -1,0 +1,11 @@
+module ListPath
+
+import System
+
+main : IO ()
+main = do
+  putChar '!'
+  args ← getArgs
+  case args of
+    [_, path] ⇒ if path == "seen" then putChar 'Y' else putChar 'N'
+    _ ⇒ putChar '-'

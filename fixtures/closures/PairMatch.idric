@@ -1,0 +1,12 @@
+module PairMatch
+
+import System
+
+main : IO ()
+main = do
+  args ← getArgs
+  case args of
+    [] ⇒ putChar '0'
+    [_] ⇒ putChar 'Z'
+    [_, first, second] ⇒ if first == "a" then if second == "b" then putChar 'B' else putChar 'Y' else putChar 'X'
+    _ ⇒ putChar '-'

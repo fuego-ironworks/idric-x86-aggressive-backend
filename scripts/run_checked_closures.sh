@@ -11,7 +11,7 @@ test "$(git -C "$compiler_repo" rev-parse HEAD)" = "$pin"
 mkdir -p "$out"
 printf 'compiler\t%s\nbackend\t%s\nbaseline\t%s\n' "$pin" "$(git rev-parse HEAD)" "$baseline" > "$out/revisions.tsv"
 # The reduced callback is generated first, exactly as in compiler PR #158.
-for name in OrderedClosure OrderedDirect OrderedNamed ReversedClosure CapturedClosure ConstructorCallbacks; do
+for name in OrderedClosure OrderedDirect OrderedNamed ReversedClosure CapturedClosure ConstructorCallbacks ListPath Prefix PairMatch; do
   source="$root/fixtures/closures/$name.idric"
   "$compiler_repo/_/edric" --emit-one-step "$source" -o "$out/$name.one-step"
   "$compiler_repo/_/edric" --emit-one-step "$source" -o "$out/$name.repeat.one-step"
@@ -31,6 +31,7 @@ old=$(mktemp -d)
 trap 'git worktree remove --force "$old" >/dev/null 2>&1 || true; rmdir "$old" 2>/dev/null || true' EXIT
 git worktree add --detach "$old" "$baseline"
 status=0
+IDRIC_ARGUMENT_LIST_HANDOFFS="$out" python3 -m unittest discover -s tests -p 'test_argument_lists.py' -v || status=1
 PYTHONPATH="$root" python3 scripts/check_process_arguments.py "$compiler_repo" "$out/process-arguments" || status=1
 while read -r name expected; do
   source="$root/fixtures/closures/$name.idric"
@@ -61,6 +62,9 @@ OrderedNamed 4142
 ReversedClosure 4241
 CapturedClosure 4142
 ConstructorCallbacks 215859414241435a442e
+ListPath 212d
+Prefix 2d
+PairMatch 5a
 CASES
 
 # Verify that the executable case actually projected all three constructor shapes.
@@ -115,18 +119,16 @@ if (cd "$old"; python3 -m backend.idric_x86 "$out/OrderedClosure.one-step" \
 elif ! grep -F 'under_application' "$out/OrderedClosure.baseline.log"; then
   cat "$out/OrderedClosure.baseline.log" >&2; status=1
 fi
-# The file witness constructs the HasIO dictionary and invokes its selected
-# methods before requesting argc. Only the runtime primitive is still missing
-# at this frontier. A future implementation can also produce a checked image.
+# The file witness now gets through the argument range and list traversal.
+# Require the exact next rejection on both targets. No file IO is certified.
 for target in linux-x86_64 netbsd-x86_64; do
   before="$out/file-baseline-$target.tsv"
   after="$out/file-candidate-$target.tsv"
   if ! grep -F $'result\tREJECTED\tunsupported_one_step_expression\t[__]' "$before"; then
     echo "Unexpected baseline file frontier: $target" >&2; status=1
   fi
-  if ! grep -Fx $'result\tREJECTED\trecursive_call\tBinaryFilePrefix.main -> {{csegen:13}:0} -> System.{getArgs:17} -> Prelude.Types.rangeFromTo -> Prelude.Types.takeUntil -> Prelude.Types.takeUntil' "$after" &&
-     ! grep -q $'^result\tCOMPILED_NOT_RUN\t' "$after"; then
-    echo "Unexpected file frontier after dictionary application: $target" >&2; status=1
+  if ! grep -Fx $'result\tREJECTED\tunsupported_call\tSystem.prim__exit' "$after"; then
+    echo "Unexpected file frontier after argument traversal: $target" >&2; status=1
   fi
 done
 # Mutate the actual checked direct artifact, recompute its body digest, and

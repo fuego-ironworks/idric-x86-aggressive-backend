@@ -868,6 +868,323 @@ class KnownClosureSpecializer:
         return expression, tuple(self.rows)
 
 
+# Symbolic indices used only while proving [0 .. argc - 1]. Real temporaries
+# are nonnegative. The opaque sentinels cannot occur in a checked program.
+class _Index(Var):
+    """A proof atom, distinct from all parsed Var instances."""
+
+
+_INDEX = _Index(-1)
+_NEXT = _Index(-2)
+_TAIL = object()
+_RESULT = object()
+
+
+@dataclass(frozen=True, eq=False)
+class _Marker:
+    kind: str
+
+    def __str__(self):
+        return self.kind
+
+
+_INDICES = KnownConstructor(_Marker("argument-indices"), ())
+_DEFERRED = _Marker("proved-argument-tail")
+_VECTOR_ACTION = _Marker("proved-argument-vector")
+_VECTOR = _Marker("argument-vector")
+_NIL = KnownConstructor("_builtin.NIL", ())
+
+
+def _cell(head, tail):
+    return KnownConstructor("_builtin.CONS", (head, tail))
+
+
+def _replace(items, index, value):
+    return items[:index] + (value,) + items[index + 1:]
+
+
+class _Demand(Exception):
+    pass
+
+
+@dataclass
+class _Induction:
+    target: str
+    successor: tuple | None
+    traversal: bool
+    called: bool = False
+    read: bool = False
+    applied: bool = False
+
+
+class ArgumentListSpecializer(KnownClosureSpecializer):
+    """Fuse a proved finite index stream and its ordered argv traversal.
+
+    Retry only a recursive program with both checked argument primitives.
+    No helper names, input arity limit or source patterns are assumed. The
+    hypotheses cannot escape the proof, and any unproved operation or effect
+    during an induction step rejects fusion.
+    """
+
+    def run(self):
+        prefix = None
+        n = self.count_slot = Var(self.next_variable)
+        self.next_variable += 1
+        self.proof = None
+        self.site = None
+        self.last = set()
+        self.invocations = []
+        self.unrolling = False
+        bodies = {}
+        # [0 .. argc - 1] has a separate singleton implementation. Prove
+        # the open-ended family before considering the two small counts.
+        for count in (n, Literal(1), Literal(0)):
+            self.count = count
+            # Use identical names in the common prefix and disjoint names
+            # after the count. Preserve the original order of earlier IO.
+            self.tail_start = self.next_variable
+            self.next_variable = n.number + 1
+            self.counted = self.proved_vector = self.applied = self.checking_small = False
+            result = super().run()
+            if result is None or not (self.counted and self.proved_vector and self.applied and self.site):
+                raise UnsupportedError("unproved_argument_list", self.entry)
+            body = result[0]
+            before = []
+            while isinstance(body, Let):
+                before.append((body.variable, body.value))
+                body = body.body
+                if before[-1] == (n.number, ArgumentCount()):
+                    break
+            else:
+                raise UnsupportedError("conditional_argument_count", self.entry)
+            if prefix is not None and before != prefix:
+                raise UnsupportedError("unstable_argument_prefix", self.entry)
+            prefix = before
+            bodies[count] = body
+        body = ConstCase(n, ((0, bodies[Literal(0)]), (1, bodies[Literal(1)])), bodies[n])
+        return self.finish(prefix, body), tuple(self.rows)
+
+    def bind(self, bindings, expression):
+        proof = self.proof
+        if isinstance(expression, ArgumentCount) and not proof:
+            if self.counted:
+                raise UnsupportedError("duplicate_argument_count", self.entry)
+            self.counted = True
+            bindings.append((self.count_slot.number, expression))
+            self.next_variable = max(self.tail_start, self.next_variable)
+            return self.count
+        if isinstance(expression, ArgumentAt) and not proof and not self.checking_small:
+            raise UnsupportedError("extra_argument_read", self.entry)
+        if isinstance(expression, ArgumentAt) and proof and proof.traversal:
+            if proof.read or proof.applied or expression.index != _INDEX:
+                raise UnsupportedError("unproved_argument_read", proof.target)
+            proof.read = True
+            return _INDEX
+        if isinstance(expression, Operation):
+            name, args = expression.name, expression.arguments
+            if name == "cast-Integer-Int" and len(args) == 1 and isinstance(args[0], Literal):
+                return args[0]
+            if len(args) == 2 and all(isinstance(a, Literal) for a in args):
+                a, b = (item.value for item in args)
+                value = {"-Int": a - b, "+Int": a + b, ">Int": a > b, ">=Int": a >= b,
+                         "<Int": a < b, "<=Int": a <= b, "==Int": a == b}.get(name)
+                if value is not None and I64_MIN <= value <= I64_MAX:
+                    return Literal(int(value))
+            if not proof and isinstance(self.count, Var):
+                if name == ">Int" and args == (self.count, Literal(0)):
+                    return Literal(1)
+                if name == "-Int" and args == (self.count, Literal(1)):
+                    last = super().bind(bindings, expression)
+                    self.last.add(last)
+                    return last
+                if name == "<Int" and len(args) == 2 and args[0] == Literal(0) and args[1] in self.last:
+                    return Literal(1)
+            if proof and not proof.traversal:
+                if name == ">=Int" and len(args) == 2 and args[0] == _INDEX and args[1] in self.last:
+                    return Literal(int(proof.successor is None))
+                if name == "+Int" and args == (_INDEX, Literal(1)) and proof.successor is not None:
+                    return _NEXT
+        if proof:
+            raise UnsupportedError("unproved_argument_effect", proof.target)
+        return super().bind(bindings, expression)
+
+    def prove_indices(self, target, args, pos, capture):
+        # Replace just the head and its matching thunk capture. The recursive
+        # call must carry the same predicate and step, advancing both by one.
+        thunk = args[pos].fields[1]
+
+        def with_head(index):
+            tail = KnownClosure(thunk.target, thunk.missing, _replace(thunk.captured, capture, index))
+            return _replace(args, pos, _cell(index, tail))
+
+        for successor in (None, with_head(_NEXT)):
+            proof = self.proof = _Induction(target, successor, False)
+            result = super().call(target, with_head(_INDEX), [])
+            if (result != _cell(_INDEX, _NIL if successor is None else _RESULT)
+                    or proof.called != (successor is not None)):
+                raise UnsupportedError("unproved_argument_range", target)
+        self.proof = None
+        self.rows.append(PlanRow(target, "range", "argument_indices", "0 through argc-1"))
+        return _INDICES
+
+    def prove_traversal(self, target, args):
+        if sum(a is _INDICES for a in args) != 1:
+            raise UnsupportedError("unproved_argument_traversal", target)
+        pos = args.index(_INDICES)
+        # Empty gives pure []; cons must read exactly the symbolic head,
+        # then perform the deferred tail action, preserving both results.
+        for nonempty in (False, True):
+            successor = _replace(args, pos, _TAIL) if nonempty else None
+            proof = self.proof = _Induction(target, successor, True)
+            argument = _cell(_INDEX, _TAIL) if nonempty else _NIL
+            action = super().call(target, _replace(args, pos, argument), [])
+            if not isinstance(action, KnownClosure) or action.missing != 1 or proof.read:
+                raise UnsupportedError("unproved_argument_action", target)
+            result = self.call(action.target, (*action.captured, Erased()), [])
+            if (result != (_cell(KnownArgument(_INDEX), _RESULT) if nonempty else _NIL)
+                    or (proof.called, proof.read, proof.applied) != (nonempty,) * 3):
+                raise UnsupportedError("unproved_argument_traversal", target)
+        self.proof = None
+        self.rows.append(PlanRow(target, "traversal", "argument_vector", "one ordered read per index"))
+        if self.proved_vector:
+            raise UnsupportedError("duplicate_argument_traversal", target)
+        self.proved_vector = True
+        return KnownClosure(_VECTOR_ACTION, 1, ())
+
+    def check_small(self, target, action):
+        # Prove the actual count-consuming function separately at 0 and 1.
+        # A successful general induction says nothing about these paths.
+        if self.proved_vector or not isinstance(action, KnownClosure) or action.missing != 1:
+            raise UnsupportedError("unproved_small_argument_action", target)
+        self.proved_vector = self.checking_small = True
+        probe = []
+        value = self.call(action.target, (*action.captured, Erased()), probe)
+        self.checking_small = False
+        if self.count == Literal(0):
+            valid = not probe and value == _NIL
+        else:
+            valid = (len(probe) == 1 and probe[0][1] == ArgumentAt(Literal(0))
+                     and value == _cell(KnownArgument(Var(probe[0][0])), _NIL))
+        if not valid:
+            raise UnsupportedError("unproved_small_argument_list", target)
+        return KnownClosure(_VECTOR_ACTION, 1, ())
+
+    def call(self, target, arguments, bindings):
+        proof = self.proof
+        if target is _DEFERRED:
+            if not (proof and proof.read and not proof.applied and arguments == (Erased(),)):
+                raise UnsupportedError("unproved_argument_order", self.entry)
+            proof.applied = True
+            return _RESULT
+        if target is _VECTOR_ACTION:
+            if proof or self.applied or arguments != (Erased(),):
+                raise UnsupportedError("unproved_argument_world", self.entry)
+            self.applied = True
+            if self.count == Literal(0):
+                return _NIL
+            if self.count == Literal(1):
+                return _cell(KnownArgument(super().bind(bindings, ArgumentAt(Literal(0)))), _NIL)
+            return KnownConstructor(_VECTOR, (Literal(0),))
+        primitive = target in self.argument_primitives or target == "Prelude.IO.prim__putChar"
+        if primitive and arguments[-1:] != (Erased(),):
+            raise UnsupportedError("unproved_argument_world", target)
+        if proof and target == proof.target:
+            if proof.called or arguments != proof.successor:
+                raise UnsupportedError("unproved_argument_recursion", target)
+            proof.called = True
+            return KnownClosure(_DEFERRED, 1, ()) if proof.traversal else _RESULT
+        if target in self.active and not self.unrolling:
+            old = next((args for name, args in reversed(self.invocations) if name == target), ())
+            # Only unfold an immediately captured closure at saturation, or
+            # a single structural call from a singleton list to the empty list.
+            captured = any(isinstance(x, KnownClosure) and x.target == target and x.missing == 1
+                           and arguments == (*x.captured, Erased()) for x in old)
+            final = (not proof and self.count == Literal(1)
+                     and any(isinstance(x, KnownConstructor) and x.name == "_builtin.CONS"
+                             and len(x.fields) == 2 and x.fields[1] == _NIL and arguments == _replace(old, i, _NIL)
+                             for i, x in enumerate(old)))
+            if captured or final:
+                self.unrolling = True
+                stack = self.active
+                self.active = [name for name in stack if name != target]
+                try:
+                    return super().call(target, arguments, bindings)
+                finally:
+                    self.active = stack
+                    self.unrolling = False
+        if not proof and target in self.functions and isinstance(self.count, Var):
+            for pos, item in enumerate(arguments):
+                if (isinstance(item, KnownConstructor) and item.name == "_builtin.CONS"
+                        and len(item.fields) == 2 and item.fields[0] == Literal(0) and isinstance(item.fields[1], KnownClosure)):
+                    thunk = item.fields[1]
+                    hits = [i for i, x in enumerate(thunk.captured) if x == Literal(0)]
+                    if thunk.missing == 1 and len(hits) == 1:
+                        return self.prove_indices(target, arguments, pos, hits[0])
+        self.invocations.append((target, arguments))
+        start = len(bindings)
+        try:
+            value = super().call(target, arguments, bindings)
+            if value is self.count and bindings[start:] not in ([], [(self.count_slot.number, ArgumentCount())]):
+                raise UnsupportedError("unproved_argument_count", target)
+            # Identify the checked function mapping this very argc value to
+            # the proved action. Revisit that same site for both small counts.
+            if isinstance(self.count, Var):
+                if isinstance(value, KnownClosure) and value.target is _VECTOR_ACTION:
+                    positions = [i for i, arg in enumerate(arguments) if arg is self.count]
+                    if len(positions) == 1:
+                        if self.site or any(Var(i) not in self.last for i, _ in bindings[start:]):
+                            raise UnsupportedError("unproved_argument_site", target)
+                        self.site = (target, positions[0])
+            elif target == self.site[0]:
+                if arguments[self.site[1]] is not self.count or len(bindings) != start:
+                    raise UnsupportedError("unproved_argument_site", target)
+                return self.check_small(target, value)
+            return value
+        except _Demand:
+            if len(bindings) != start:
+                raise UnsupportedError("unproved_argument_effect", target)
+            return self.prove_traversal(target, arguments)
+        finally:
+            self.invocations.pop()
+
+    def evaluate(self, expression, environment, bindings, where):
+        if isinstance(expression, ConstCase):
+            self.require_atoms((expression.scrutinee,), where)
+            test = self.evaluate(expression.scrutinee, environment, bindings, where)
+            if isinstance(test, Literal):
+                for number, body in expression.alternatives:
+                    if number == test.value:
+                        return self.evaluate(body, environment, bindings, where)
+                if expression.default is None:
+                    raise UnsupportedError("uncovered_argument_case", where)
+                return self.evaluate(expression.default, environment, bindings, where)
+            if self.proof:
+                raise UnsupportedError("unproved_argument_condition", where)
+        if isinstance(expression, ConstructorCase) and isinstance(expression.scrutinee, Var):
+            number = expression.scrutinee.number
+            value = environment.get(number)
+            if value is _INDICES:
+                if self.proof:
+                    raise UnsupportedError("unproved_argument_demand", where)
+                raise _Demand
+            if isinstance(value, KnownConstructor) and value.name is _VECTOR:
+                if self.proof:
+                    raise UnsupportedError("unproved_argument_demand", where)
+                # Two initial cells are guaranteed. Each subsequent cell
+                # is reached only in the previous nonempty continuation.
+                offset = value.fields[0].value
+                branch = [] if offset >= 2 else bindings
+                address = super().bind(branch, ArgumentAt(Literal(offset)))
+                cons = _cell(KnownArgument(address), KnownConstructor(_VECTOR, (Literal(offset + 1),)))
+                more = super().evaluate(expression, {**environment, number: cons}, branch, where)
+                if offset < 2:
+                    return more
+                empty = []
+                end = super().evaluate(expression, {**environment, number: _NIL}, empty, where)
+                return self.join_case(self.count, [(offset, empty, end), (None, branch, more)], bindings, where)
+        return super().evaluate(expression, environment, bindings, where)
+
+
 @dataclass(frozen=True)
 class IntRange:
     low: int
@@ -1436,10 +1753,21 @@ def make_scalar_plan(artifact: CheckedArtifact) -> tuple[dict[str, FunctionDef],
             constructors[name] = int(match[1])
     primitives = {name: definition for name, definition in artifact.definitions
                   if definition in (ARGUMENT_COUNT_FFI, ARGUMENT_AT_FFI)}
-    specialized = KnownClosureSpecializer(
-        functions, entry, constructors, primitives,
-        put_char_declaration=dict(artifact.definitions).get("Prelude.IO.prim__putChar"),
-    ).run()
+    declaration = dict(artifact.definitions).get("Prelude.IO.prim__putChar")
+    first = KnownClosureSpecializer(
+        functions, entry, constructors, primitives, put_char_declaration=declaration,
+    )
+    try:
+        specialized = first.run()
+    except UnsupportedError as exc:
+        if exc.code != "recursive_call" or set(primitives.values()) != {ARGUMENT_COUNT_FFI, ARGUMENT_AT_FFI}:
+            raise
+        retry = ArgumentListSpecializer(
+            functions, entry, constructors, primitives, put_char_declaration=declaration,
+        )
+        retry.budget = first.budget
+        retry.parsed = first.parsed
+        specialized = retry.run()
     if specialized is not None:
         expression, rows = specialized
         original = functions[entry]
