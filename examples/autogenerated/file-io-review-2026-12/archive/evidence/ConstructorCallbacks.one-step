@@ -1,0 +1,37 @@
+EDRIC_ONE_STEP	1
+source_sha256	df65aa9d8484f81789884bd30cede1f53552ece4cf1b1495dc46d46be20659ae
+compiler_head	isomorphisms/Idric	29420f7e5a954ba0a66f622f0311298f823fbfff
+core_typecheck	PASS
+representation	idris2-anf-show-0.8.0
+body_sha256	b00e7d25ff8eb1c7d701c220e35a0766d5fa05f8f5115c00b842aaf0f96820b2
+definitions_begin
+{__mainExpression:0} = []: %let v0 = (<{{__mainExpression:0}:0} underapp 1>()) in (PrimIO.unsafePerformIO(v0))
+{{__mainExpression:0}:0} = [0]: ConstructorCallbacks.main(v0)
+_builtin.NIL = Constructor tag Just 0 arity 0 newtype by Nothing
+_builtin.CONS = Constructor tag Just 1 arity 2 newtype by Nothing
+_builtin.NOTHING = Constructor tag Just 0 arity 0 newtype by Nothing
+_builtin.JUST = Constructor tag Just 1 arity 1 newtype by Nothing
+prim__sub_Integer = [0, 1]: %op -Integer(v0, v1)
+ConstructorCallbacks.write_selected = [0]: %case v0 of { %conalt ConstructorCallbacks.Both(v1, v2) => <ConstructorCallbacks.{write_selected:0} underapp 1>(v1, v2)| %conalt ConstructorCallbacks.One(v3) => %let v4 = ('D') in (v3 @ (v4))| %conalt ConstructorCallbacks.Quiet() => <ConstructorCallbacks.{write_selected:1} underapp 1>() Nothing }
+ConstructorCallbacks.{write_selected:1} = [0]: %let v1 = ('.') in (Prelude.IO.prim__putChar(v1, v0))
+ConstructorCallbacks.{write_selected:0} = [0, 1, 2]: %let v3 = (%let v5 = (%let v4 = ('Y') in (v1 @ (v4))) in (v5 @ (v2))) in (%let v6 = (%let v8 = (%let v7 = ('B') in (v0 @ (v7))) in (v8 @ (v2))) in (%let v10 = (%let v9 = ('C') in (v0 @ (v9))) in (v10 @ (v2))))
+ConstructorCallbacks.write_pair = [0, 1, 2]: %let v3 = (Prelude.IO.prim__putChar(v0, v2)) in (Prelude.IO.prim__putChar(v1, v2))
+ConstructorCallbacks.next_marker = [0]: %let v2 = (%let v1 = (1) in (%op +Int(v0, v1))) in (%op cast-Int-Char(v2))
+ConstructorCallbacks.main = [0]: %let v1 = (%let v2 = ('!') in (Prelude.IO.prim__putChar(v2, v0))) in (%let v3 = (%let v7 = (%let v6 = (%let v4 = (<ConstructorCallbacks.{main:0} underapp 2>()) in (%let v5 = (<ConstructorCallbacks.{main:1} underapp 2>()) in (%con ConstructorCallbacks.Both(v4, v5)))) in (ConstructorCallbacks.write_selected(v6))) in (v7 @ (v0))) in (%let v8 = (%let v11 = (%let v10 = (%let v9 = (<ConstructorCallbacks.{main:2} underapp 2>()) in (%con ConstructorCallbacks.One(v9))) in (ConstructorCallbacks.write_selected(v10))) in (v11 @ (v0))) in (%let v13 = (%let v12 = (%con ConstructorCallbacks.Quiet()) in (ConstructorCallbacks.write_selected(v12))) in (v13 @ (v0)))))
+ConstructorCallbacks.{main:2} = [1, 0]: %let v2 = ('Z') in (ConstructorCallbacks.write_pair(v2, v1, v0))
+ConstructorCallbacks.{main:1} = [1, 0]: %let v2 = ('X') in (ConstructorCallbacks.write_pair(v2, v1, v0))
+ConstructorCallbacks.{main:0} = [1, 0]: %let v3 = (%let v2 = (64) in (ConstructorCallbacks.next_marker(v2))) in (ConstructorCallbacks.write_pair(v3, v1, v0))
+ConstructorCallbacks.Quiet = Constructor tag Just 2 arity 0 newtype by Nothing
+ConstructorCallbacks.One = Constructor tag Just 1 arity 1 newtype by Nothing
+ConstructorCallbacks.Both = Constructor tag Just 0 arity 2 newtype by Nothing
+Prelude.Types.prim__integerToNat = [0]: %let v2 = (%let v1 = (0) in (%op <=Integer(v1, v0))) in (%case v2 of { %constalt(0) => 0 Just v0 })
+Prelude.EqOrd.compare = [0, 1]: %let v3 = (Prelude.EqOrd.<(v0, v1)) in (%case v3 of { %constalt(1) => 0| %constalt(0) => %let v2 = (Prelude.EqOrd.==(v0, v1)) in (%case v2 of { %constalt(1) => 1| %constalt(0) => 2 Nothing }) Nothing })
+Prelude.EqOrd.== = [0, 1]: %let v2 = (%op ==Integer(v0, v1)) in (%case v2 of { %constalt(0) => 0 Just 1 })
+Prelude.EqOrd.< = [0, 1]: %let v2 = (%op <Integer(v0, v1)) in (%case v2 of { %constalt(0) => 0 Just 1 })
+Prelude.EqOrd.compareInteger = [0, 1]: Prelude.EqOrd.compare(v0, v1)
+Prelude.IO.prim__putChar = Foreign call ["C:putchar,libc 6", "node:lambda:x=>process.stdout.write(x)", "browser:lambda:x=>console.log(x)"] [Char, %World] -> IORes Unit
+PrimIO.unsafePerformIO = [0]: %let v1 = (<PrimIO.{unsafePerformIO:0} underapp 1>(v0)) in (PrimIO.unsafeCreateWorld(v1))
+PrimIO.{unsafePerformIO:0} = [0, 1]: v0 @ (v1)
+PrimIO.unsafeCreateWorld = [0]: %let v1 = (%MkWorld) in (v0 @ (v1))
+definitions_end
+end

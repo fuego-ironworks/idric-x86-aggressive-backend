@@ -1,0 +1,4 @@
+empty input: returned 0; eof=1; failed=0; errno=0 (Success)
+directory: returned 0; eof=0; failed=1; errno=21 (Is a directory)
+partial read, then EIO: returned 3; eof=0; failed=1; errno=5 (Input/output error)
+buffered output: returned 3; flush=-1; errno=28 (No space left on device)

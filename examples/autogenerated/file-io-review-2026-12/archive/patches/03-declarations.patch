@@ -1,0 +1,133 @@
+diff --git a/backend/idric_x86.py b/backend/idric_x86.py
+--- a/backend/idric_x86.py
++++ b/backend/idric_x86.py
+@@ -107,6 +107,8 @@
+ ARGUMENT_AT_FFI = ('Foreign call ["scheme:blodwen-arg", '
+                    '"C:idris2_getArg, libidris2_support, idris_support.h", '
+                    '"node:lambda:n => process.argv[n + 1]"] [Int, %World] -> IORes String')
++PUT_CHAR_FFI = ('Foreign call ["C:putchar,libc 6", "node:lambda:x=>process.stdout.write(x)", '
++                '"browser:lambda:x=>console.log(x)"] [Char, %World] -> IORes Unit')
+ 
+ 
+ @dataclass(frozen=True)
+@@ -563,10 +565,12 @@
+ 
+     def __init__(self, functions: Mapping[str, FunctionDef], entry: str,
+                  constructors: Mapping[str, int] | None = None,
+-                 argument_primitives: Mapping[str, str] | None = None):
++                 argument_primitives: Mapping[str, str] | None = None,
++                 *, put_char_declaration: str | None = None):
+         self.functions = functions
+         self.constructors = {} if constructors is None else constructors
+         self.argument_primitives = argument_primitives or {}
++        self.put_char_declaration = put_char_declaration
+         self.entry = entry
+         self.next_variable = max(functions[entry].arguments, default=-1) + 1
+         arguments = functions[entry].arguments
+@@ -614,10 +618,14 @@
+             raise ArtifactError("constructor_arity", f"{name}: expected {self.constructors[name]}, got {count}")
+ 
+     def arity(self, target: str) -> int:
++        # Both direct calls and partial applications pass this check. A
++        # familiar name alone cannot justify emitting a write syscall.
++        if target == "Prelude.IO.prim__putChar":
++            if self.put_char_declaration != PUT_CHAR_FFI:
++                raise UnsupportedError("unsupported_putchar_declaration", target)
++            return 2
+         if target in self.argument_primitives:
+             return 1 if self.argument_primitives[target] == ARGUMENT_COUNT_FFI else 2
+-        if target == "Prelude.IO.prim__putChar":
+-            return 2
+         if target not in self.functions:
+             if target.startswith("%con "):
+                 raise UnsupportedError("unsupported_constructor", target)
+@@ -1384,7 +1392,10 @@
+             constructors[name] = int(match[1])
+     primitives = {name: definition for name, definition in artifact.definitions
+                   if definition in (ARGUMENT_COUNT_FFI, ARGUMENT_AT_FFI)}
+-    specialized = KnownClosureSpecializer(functions, entry, constructors, primitives).run()
++    specialized = KnownClosureSpecializer(
++        functions, entry, constructors, primitives,
++        put_char_declaration=dict(artifact.definitions).get("Prelude.IO.prim__putChar"),
++    ).run()
+     if specialized is not None:
+         expression, rows = specialized
+         original = functions[entry]
+diff --git a/tests/test_checked_closures.py b/tests/test_checked_closures.py
+--- a/tests/test_checked_closures.py
++++ b/tests/test_checked_closures.py
+@@ -6,7 +6,7 @@
+ 
+ from backend.idric_x86 import (
+     Apply, ArtifactError, Call, ConstCase, Erased, FunctionDef, KnownClosureSpecializer,
+-    Let, Literal, Operation, Partial, UnsupportedError, Var, parse_expression,
++    Let, Literal, Operation, Partial, PUT_CHAR_FFI, UnsupportedError, Var, parse_expression,
+ )
+ 
+ PUT = "Prelude.IO.prim__putChar"
+@@ -16,12 +16,16 @@
+     def specialize(self, body, *functions):
+         main = FunctionDef("M.main", (0,), "", body)
+         return KnownClosureSpecializer(
+-            {function.name: function for function in (main, *functions)}, main.name
++            {function.name: function for function in (main, *functions)}, main.name,
++            put_char_declaration=PUT_CHAR_FFI,
+         ).run()
+ 
+     def with_constructors(self, body):
+         main = FunctionDef("M.main", (0,), body)
+-        return KnownClosureSpecializer({main.name: main}, main.name, {"M.Pair": 2, "M.Empty": 0}).run()
++        return KnownClosureSpecializer(
++            {main.name: main}, main.name, {"M.Pair": 2, "M.Empty": 0},
++            put_char_declaration=PUT_CHAR_FFI,
++        ).run()
+ 
+     def test_known_constructor_fields_and_default(self):
+         for constructed, expected, row in (
+diff --git a/tests/test_checked_scalar.py b/tests/test_checked_scalar.py
+--- a/tests/test_checked_scalar.py
++++ b/tests/test_checked_scalar.py
+@@ -19,7 +19,15 @@
+ )
+ 
+ 
+-def artifact_bytes(definitions: list[str], source: bytes = b"checked test-double source\n") -> bytes:
++PUT_CHAR_ROW = ('Prelude.IO.prim__putChar = Foreign call ["C:putchar,libc 6", '
++                '"node:lambda:x=>process.stdout.write(x)", "browser:lambda:x=>console.log(x)"] '
++                '[Char, %World] -> IORes Unit')
++
++
++def artifact_bytes(definitions: list[str], source: bytes = b"checked test-double source\n",
++                   *, with_prelude_output: bool = True) -> bytes:
++    if with_prelude_output:
++        definitions = [*definitions, PUT_CHAR_ROW]
+     body = ("EDRIC_ONE_STEP_BODY\t1\n" + "\n".join(definitions) + "\n").encode()
+     lines = [
+         "EDRIC_ONE_STEP\t1",
+@@ -42,6 +50,26 @@
+ 
+ 
+ class CheckedScalarBackendTest(unittest.TestCase):
++    def test_reachable_output_requires_the_real_foreign_declaration(self):
++        for main in (put_char_main("M", "'A'"),
++                     "M.main = [0]: %let v1 = (<Prelude.IO.prim__putChar underapp 1>(65)) in (v1 @ (v0))"):
++            for target in ("linux-x86_64", "netbsd-x86_64"):
++                def lower(rows):
++                    raw = artifact_bytes(rows, with_prelude_output=False)
++                    return compile_checked_artifact(parse_checked_artifact_bytes(raw), target=target)
++
++                normal = lower([main, PUT_CHAR_ROW])
++                reordered = lower([PUT_CHAR_ROW, main, "Unused.value = [0]: 1"])
++                self.assertEqual(normal.elf, reordered.elf)
++                for replacement in ([], [PUT_CHAR_ROW.replace("C:putchar,", "C:other,")],
++                                    [PUT_CHAR_ROW.replace("[Char,", "[String,")],
++                                    [PUT_CHAR_ROW.replace("IORes Unit", "IORes Int")],
++                                    [PUT_CHAR_ROW.replace("Prelude.IO.", "Other.")],
++                                    ["Prelude.IO.prim__putChar = [0, 1]: 0"]):
++                    with self.subTest(main=main, target=target, replacement=replacement):
++                        with self.assertRaisesRegex(UnsupportedError, "unsupported_putchar_declaration"):
++                            lower([main, *replacement])
++
+     def compile_and_run(self, definitions: list[str]) -> tuple[bytes, bytes, str]:
+         artifact = parse_checked_artifact_bytes(artifact_bytes(definitions))
+         compiled = compile_checked_artifact(artifact)

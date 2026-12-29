@@ -1,0 +1,28 @@
+EDRIC_ONE_STEP	1
+source_sha256	8fe3530cec9ba38dac6bc99acddc9019e40416eb5de4e3e2eea26c20a3723462
+compiler_head	isomorphisms/Idric	29420f7e5a954ba0a66f622f0311298f823fbfff
+core_typecheck	PASS
+representation	idris2-anf-show-0.8.0
+body_sha256	ed834c4a315d9f2cff439e9843a0195ec8fa126304bedd0171d480e4fbc1c3f7
+definitions_begin
+{__mainExpression:0} = []: %let v0 = (CapturedClosure.main()) in (PrimIO.unsafePerformIO(v0))
+_builtin.NIL = Constructor tag Just 0 arity 0 newtype by Nothing
+_builtin.CONS = Constructor tag Just 1 arity 2 newtype by Nothing
+_builtin.NOTHING = Constructor tag Just 0 arity 0 newtype by Nothing
+_builtin.JUST = Constructor tag Just 1 arity 1 newtype by Nothing
+prim__sub_Integer = [0, 1]: %op -Integer(v0, v1)
+CapturedClosure.write_using = [0]: %let v1 = ('B') in (v0 @ (v1))
+CapturedClosure.write_pair = [0, 1, 2]: %let v3 = (Prelude.IO.prim__putChar(v0, v2)) in (Prelude.IO.prim__putChar(v1, v2))
+CapturedClosure.main = []: %let v0 = (<CapturedClosure.{main:0} underapp 2>()) in (CapturedClosure.write_using(v0))
+CapturedClosure.{main:0} = [1, 0]: %let v2 = ('A') in (CapturedClosure.write_pair(v2, v1, v0))
+Prelude.Types.prim__integerToNat = [0]: %let v2 = (%let v1 = (0) in (%op <=Integer(v1, v0))) in (%case v2 of { %constalt(0) => 0 Just v0 })
+Prelude.EqOrd.compare = [0, 1]: %let v3 = (Prelude.EqOrd.<(v0, v1)) in (%case v3 of { %constalt(1) => 0| %constalt(0) => %let v2 = (Prelude.EqOrd.==(v0, v1)) in (%case v2 of { %constalt(1) => 1| %constalt(0) => 2 Nothing }) Nothing })
+Prelude.EqOrd.== = [0, 1]: %let v2 = (%op ==Integer(v0, v1)) in (%case v2 of { %constalt(0) => 0 Just 1 })
+Prelude.EqOrd.< = [0, 1]: %let v2 = (%op <Integer(v0, v1)) in (%case v2 of { %constalt(0) => 0 Just 1 })
+Prelude.EqOrd.compareInteger = [0, 1]: Prelude.EqOrd.compare(v0, v1)
+Prelude.IO.prim__putChar = Foreign call ["C:putchar,libc 6", "node:lambda:x=>process.stdout.write(x)", "browser:lambda:x=>console.log(x)"] [Char, %World] -> IORes Unit
+PrimIO.unsafePerformIO = [0]: %let v1 = (<PrimIO.{unsafePerformIO:0} underapp 1>(v0)) in (PrimIO.unsafeCreateWorld(v1))
+PrimIO.{unsafePerformIO:0} = [0, 1]: v0 @ (v1)
+PrimIO.unsafeCreateWorld = [0]: %let v1 = (%MkWorld) in (v0 @ (v1))
+definitions_end
+end

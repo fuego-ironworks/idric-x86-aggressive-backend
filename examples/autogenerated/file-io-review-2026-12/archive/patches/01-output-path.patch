@@ -1,0 +1,71 @@
+diff --git a/backend/idric_x86.py b/backend/idric_x86.py
+--- a/backend/idric_x86.py
++++ b/backend/idric_x86.py
+@@ -1432,7 +1432,10 @@
+ def run_native(output_path: Path) -> subprocess.CompletedProcess[bytes]:
+     if platform.system() != "Linux" or platform.machine() != "x86_64":
+         raise UnsupportedError("native_host_required", f"{platform.system()} {platform.machine()}")
+-    return subprocess.run([output_path], check=False, capture_output=True)
++    # A bare output name must never trigger a PATH search. Keep argv[0]
++    # distinct from the absolute path used to select the emitted image.
++    return subprocess.run([output_path], executable=output_path.absolute(),
++                          check=False, capture_output=True)
+ 
+ 
+ def backend_head(repository_root: Path | None = None) -> str:
+diff --git a/tests/test_process_arguments.py b/tests/test_process_arguments.py
+--- a/tests/test_process_arguments.py
++++ b/tests/test_process_arguments.py
+@@ -1,13 +1,15 @@
+ """Adversarial IR; scripts/check_process_arguments.py runs the compiler-source witness."""
++import os
+ import platform
+ import subprocess
+ import tempfile
+ import unittest
+ from pathlib import Path
++from unittest.mock import patch
+ 
+ from backend.idric_x86 import (
+     ARGUMENT_AT_FFI, ARGUMENT_COUNT_FFI, UnsupportedError,
+-    compile_checked_artifact, parse_checked_artifact_bytes,
++    compile_checked_artifact, parse_checked_artifact_bytes, run_native,
+ )
+ from test_checked_scalar import artifact_bytes
+ 
+@@ -19,6 +21,35 @@
+ 
+ 
+ class ProcessArgumentTests(unittest.TestCase):
++    @unittest.skipUnless((platform.system(), platform.machine()) == ("Linux", "x86_64"), "Linux x86-64")
++    def test_native_runner_executes_its_output_and_keeps_argv_zero(self):
++        # The compiler CLI turns ./program into Path("program"). A PATH search
++        # could run an older program and attribute its output to the new ELF.
++        local = build('%let v1 = (M.arg(0, v0)) in ('
++                      '%let v2 = (%op ==String(v1, "program")) in ('
++                      '%case v2 of { %constalt(1) => Prelude.IO.prim__putChar(88, v0) '
++                      'Just Prelude.IO.prim__putChar(78, v0) }))')
++        other = build("Prelude.IO.prim__putChar(89, v0)")
++        with tempfile.TemporaryDirectory() as work:
++            directory = Path(work)
++            installed = directory / "installed"
++            installed.mkdir()
++            for output, image in ((directory / "program", local), (installed / "program", other)):
++                output.write_bytes(image.elf)
++                output.chmod(0o755)
++            previous = Path.cwd()
++            try:
++                os.chdir(directory)
++                with patch.dict(os.environ, {"PATH": str(installed)}):
++                    self.assertEqual(subprocess.check_output(["program"]), b"Y")
++                    run = run_native(Path("./program"))
++                    self.assertEqual((run.returncode, run.stdout, run.stderr), (0, b"X", b""))
++                    (directory / "program").unlink()
++                    with self.assertRaises(FileNotFoundError):
++                        run_native(Path("program"))
++            finally:
++                os.chdir(previous)
++
+     def test_foreign_abi_is_checked(self):
+         body = "%let v1 = (M.count(v0)) in (Prelude.IO.prim__putChar(65, v0))"
+         for declaration in (ARGUMENT_COUNT_FFI.replace("IORes Int", "IORes String"),

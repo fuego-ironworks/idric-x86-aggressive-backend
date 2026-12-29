@@ -1,0 +1,7 @@
+artifact_sha256	09780efc1a45ebb599df1b7cc11c35a088e8735da56fd20629c5ca2eac84f38d
+definitions	158
+target	linux-x86_64
+implementation	candidate
+result	REJECTED	recursive_call	BinaryFilePrefix.main -> {{csegen:13}:0} -> System.{getArgs:17} -> Prelude.Types.rangeFromTo -> Prelude.Types.takeUntil -> Prelude.Types.takeUntil
+native_file_operations	NOT_VERIFIED
+netbsd_native_execution	NOT_RUN

@@ -1,0 +1,167 @@
+EDRIC_ONE_STEP	1
+source_sha256	76ee1ee32fab22a5167058d2d6c0624494201c7d902de72601bb783657d77d20
+compiler_head	isomorphisms/Idric	29420f7e5a954ba0a66f622f0311298f823fbfff
+core_typecheck	PASS
+representation	idris2-anf-show-0.8.0
+body_sha256	ae80286ec089d246798b6ee938d41c4b3a47bfe3db20a23259230e06464447fd
+definitions_begin
+{__mainExpression:0} = []: %let v0 = (<{{__mainExpression:0}:0} underapp 1>()) in (PrimIO.unsafePerformIO(v0))
+{{__mainExpression:0}:0} = [0]: BinaryFilePrefix.main(v0)
+_builtin.NIL = Constructor tag Just 0 arity 0 newtype by Nothing
+_builtin.CONS = Constructor tag Just 1 arity 2 newtype by Nothing
+_builtin.NOTHING = Constructor tag Just 0 arity 0 newtype by Nothing
+_builtin.JUST = Constructor tag Just 1 arity 1 newtype by Nothing
+{csegen:6} = []: <{{csegen:6}:3} underapp 1>()
+{{csegen:6}:3} = [0]: %let v1 = (<{{csegen:6}:0} underapp 5>()) in (%let v2 = (<{{csegen:6}:1} underapp 3>()) in (%let v3 = (<{{csegen:6}:2} underapp 5>()) in (%con Prelude.Interfaces.MkApplicative(v1, v2, v3))))
+{{csegen:6}:2} = [4, 3, 2, 1, 0]: %let v5 = (v2 @ (v0)) in (%let v6 = (v1 @ (v0)) in (v5 @ (v6)))
+{{csegen:6}:1} = [2, 1, 0]: v1
+{{csegen:6}:0} = [4, 3, 2, 1, 0]: Prelude.IO.map(v2, v1, v0)
+{csegen:13} = []: <{{csegen:13}:3} underapp 1>()
+{{csegen:13}:3} = [0]: %let v5 = (%let v2 = (%let v1 = ({csegen:6}()) in (v1 @ ([__]))) in (%let v3 = (<{{csegen:13}:0} underapp 5>()) in (%let v4 = (<{{csegen:13}:1} underapp 3>()) in (%con Prelude.Interfaces.MkMonad(v2, v3, v4))))) in (%let v6 = (<{{csegen:13}:2} underapp 2>()) in (%con _builtin.CONS(v5, v6)))
+{{csegen:13}:2} = [1, 0]: v0
+{{csegen:13}:1} = [2, 1, 0]: %let v3 = (v1 @ (v0)) in (v3 @ (v0))
+{{csegen:13}:0} = [4, 3, 2, 1, 0]: %let v5 = (v2 @ (v0)) in (%let v6 = (v1 @ (v5)) in (v6 @ (v0)))
+{csegen:15} = []: <{{csegen:15}:0} underapp 1>()
+{{csegen:15}:0} = [0]: %let v3 = (%let v1 = ({csegen:13}()) in (v1 @ ([__]))) in (%let v4 = (%let v2 = (66) in (%con _builtin.CONS(v2, [__]))) in (System.exitWith(v3, v4)))
+{csegen:18} = []: %let v2 = (%let v0 = ({csegen:13}()) in (v0 @ ([__]))) in (%let v3 = (%let v1 = (64) in (%con _builtin.CONS(v1, [__]))) in (System.exitWith(v2, v3)))
+{csegen:52} = []: %let v0 = (<{{csegen:52}:0} underapp 2>()) in (%let v1 = (<{{csegen:52}:1} underapp 2>()) in (%let v2 = (<{{csegen:52}:2} underapp 1>()) in (%con Prelude.Num.MkNum(v0, v1, v2))))
+{{csegen:52}:2} = [0]: %op cast-Integer-Int(v0)
+{{csegen:52}:1} = [1, 0]: %op *Int(v1, v0)
+{{csegen:52}:0} = [1, 0]: %op +Int(v1, v0)
+prim__sub_Integer = [0, 1]: %op -Integer(v0, v1)
+BinaryFilePrefix.write_file_prefix = [0, 1]: %let v2 = (%let v6 = (%let v4 = (%let v3 = ({csegen:13}()) in (v3 @ ([__]))) in (%let v5 = (BinaryFilePrefix.prefix_capacity()) in (Data.Buffer.newBuffer(v4, v5)))) in (v6 @ (v1))) in (%case v2 of { %conalt _builtin.JUST(v7) => %let v8 = (%let v13 = (%let v10 = (%let v9 = ({csegen:13}()) in (v9 @ ([__]))) in (%let v11 = (0) in (%let v12 = (BinaryFilePrefix.prefix_capacity()) in (System.File.Buffer.readBufferData(v10, v0, v7, v11, v12))))) in (v13 @ (v1))) in (%case v8 of { %conalt Prelude.Types.Right(v14) => %let v25 = (%let v16 = (%let v15 = (0) in (%op cast-Integer-Int(v15))) in (__idric_one_step_4(v14, v16))) in (%case v25 of { %constalt(1) => 1| %constalt(0) => %let v17 = (%let v22 = (%let v19 = (%let v18 = ({csegen:13}()) in (v18 @ ([__]))) in (%let v20 = (System.File.Virtual.stdout()) in (%let v21 = (0) in (System.File.Buffer.writeBufferData(v19, v20, v7, v21, v14))))) in (v22 @ (v1))) in (%case v17 of { %conalt Prelude.Types.Right(v23) => 1| %conalt Prelude.Types.Left(v24) => 0 Nothing }) Nothing })| %conalt Prelude.Types.Left(v26) => 0 Nothing })| %conalt _builtin.NOTHING() => 0 Nothing })
+BinaryFilePrefix.read_file_prefix = [0, 1]: %let v2 = (%let v8 = (%let v5 = (%let v3 = ({csegen:6}()) in (v3 @ ([__]))) in (%let v6 = (%let v4 = ("") in (__idric_one_step_2(v0, v4))) in (%let v7 = (<BinaryFilePrefix.{read_file_prefix:0} underapp 1>()) in (Prelude.Interfaces.when(v5, v6, v7))))) in (v8 @ (v1))) in (%let v9 = (%let v13 = (%let v11 = (%let v10 = ({csegen:13}()) in (v10 @ ([__]))) in (%let v12 = (0) in (System.File.Handle.openFile(v11, v0, v12)))) in (v13 @ (v1))) in (%case v9 of { %conalt Prelude.Types.Right(v14) => %let v15 = (BinaryFilePrefix.write_file_prefix(v14, v1)) in (%let v16 = (%let v19 = (%let v18 = (%let v17 = ({csegen:13}()) in (v17 @ ([__]))) in (System.File.Handle.closeFile(v18, v14))) in (v19 @ (v1))) in (%let v21 = (%let v20 = (%case v15 of { %constalt(1) => <BinaryFilePrefix.{read_file_prefix:1} underapp 2>()| %constalt(0) => <BinaryFilePrefix.{read_file_prefix:2} underapp 1>() Nothing }) in (v20 @ ([__]))) in (v21 @ (v1))))| %conalt Prelude.Types.Left(v22) => %let v24 = (%let v23 = ({csegen:15}()) in (v23 @ ([__]))) in (v24 @ (v1)) Nothing }))
+BinaryFilePrefix.{read_file_prefix:2} = [0]: %let v3 = (%let v1 = ({csegen:13}()) in (v1 @ ([__]))) in (%let v4 = (%let v2 = (74) in (%con _builtin.CONS(v2, [__]))) in (System.exitWith(v3, v4)))
+BinaryFilePrefix.{read_file_prefix:1} = [1, 0]: ___
+BinaryFilePrefix.{read_file_prefix:0} = [0]: %let v1 = ({csegen:15}()) in (v1 @ ([__]))
+BinaryFilePrefix.prefix_capacity = []: 32
+BinaryFilePrefix.main = [0]: %let v1 = (%let v4 = (%let v3 = (%let v2 = ({csegen:13}()) in (v2 @ ([__]))) in (System.getArgs(v3))) in (v4 @ (v0))) in (%case v1 of { %conalt _builtin.CONS(v5, v6) => %case v6 of { %conalt _builtin.CONS(v7, v8) => %case v8 of { %conalt _builtin.NIL() => BinaryFilePrefix.read_file_prefix(v7, v0) Just %let v9 = ({csegen:18}()) in (v9 @ (v0)) } Just %let v10 = ({csegen:18}()) in (v10 @ (v0)) } Just %let v11 = ({csegen:18}()) in (v11 @ (v0)) })
+System.File.Virtual.stdout = []: System.File.Virtual.prim__stdout()
+System.File.Virtual.prim__stdout = Foreign call ["C:idris2_stdout, libidris2_support, idris_file.h", "node:lambda:x=>({fd:1, buffer: Buffer.alloc(0), name:'<stdout>', eof: false})"] [] -> Ptr
+Prelude.Basics.flip = [0, 1, 2]: %let v3 = (v0 @ (v2)) in (v3 @ (v1))
+Builtin.snd = [0]: %case v0 of { %conalt _builtin.CONS(v1, v2) => v2 Nothing }
+Builtin.fst = [0]: %case v0 of { %conalt _builtin.CONS(v1, v2) => v1 Nothing }
+Prelude.Types.traverse = [0, 1, 2]: %case v2 of { %conalt _builtin.NIL() => %case v0 of { %conalt Prelude.Interfaces.MkApplicative(v3, v4, v5) => %let v6 = (v4 @ ([__])) in (%let v7 = (%con _builtin.NIL()) in (v6 @ (v7))) Nothing }| %conalt _builtin.CONS(v8, v9) => %case v0 of { %conalt Prelude.Interfaces.MkApplicative(v10, v11, v12) => %let v29 = (%let v27 = (%let v13 = (v12 @ ([__])) in (v13 @ ([__]))) in (%let v28 = (%case v0 of { %conalt Prelude.Interfaces.MkApplicative(v14, v15, v16) => %let v25 = (%let v23 = (%let v17 = (v16 @ ([__])) in (v17 @ ([__]))) in (%let v24 = (%case v0 of { %conalt Prelude.Interfaces.MkApplicative(v18, v19, v20) => %let v21 = (v19 @ ([__])) in (%let v22 = (<Prelude.Types.{traverse_Traversable_List:0} underapp 2>()) in (v21 @ (v22))) Nothing }) in (v23 @ (v24)))) in (%let v26 = (v1 @ (v8)) in (v25 @ (v26))) Nothing }) in (v27 @ (v28)))) in (%let v30 = (Prelude.Types.traverse(v0, v1, v9)) in (v29 @ (v30))) Nothing } Nothing }
+Prelude.Types.{traverse_Traversable_List:0} = [1, 0]: %con _builtin.CONS(v1, v0)
+Prelude.Types.rangeFromTo = [0, 1, 2]: %let v20 = (%let v13 = (%let v3 = (Builtin.snd(v0)) in (Builtin.fst(v3))) in (%case v13 of { %conalt Prelude.EqOrd.MkOrd(v4, v5, v6, v7, v8, v9, v10, v11) => %let v12 = (v5 @ (v1)) in (v12 @ (v2)) Nothing })) in (%case v20 of { %constalt(0) => %let v15 = (<Prelude.Types.{rangeFromTo_Range_$a:0} underapp 1>(v0, v2)) in (%let v16 = (%let v14 = (<Prelude.Types.{rangeFromTo_Range_$a:1} underapp 1>(v0)) in (Prelude.Types.countFrom(v1, v14))) in (Prelude.Types.takeUntil(v15, v16)))| %constalt(1) => Prelude.Types.pure(v1)| %constalt(2) => %let v18 = (<Prelude.Types.{rangeFromTo_Range_$a:2} underapp 1>(v0, v2)) in (%let v19 = (%let v17 = (<Prelude.Types.{rangeFromTo_Range_$a:3} underapp 1>(v0)) in (Prelude.Types.countFrom(v1, v17))) in (Prelude.Types.takeUntil(v18, v19))) Nothing })
+Prelude.Types.{rangeFromTo_Range_$a:3} = [0, 1]: %let v17 = (%let v2 = (Builtin.snd(v0)) in (Builtin.snd(v2))) in (%case v17 of { %conalt Prelude.Num.MkNeg(v3, v4, v5) => %let v15 = (v5 @ (v1)) in (%let v16 = (%let v14 = (%let v6 = (Builtin.snd(v0)) in (Builtin.snd(v6))) in (%case v14 of { %conalt Prelude.Num.MkNeg(v7, v8, v9) => %case v7 of { %conalt Prelude.Num.MkNum(v10, v11, v12) => %let v13 = (1) in (v12 @ (v13)) Nothing } Nothing })) in (v15 @ (v16))) Nothing })
+Prelude.Types.{rangeFromTo_Range_$a:2} = [0, 1, 2]: %let v13 = (%let v3 = (Builtin.snd(v0)) in (Builtin.fst(v3))) in (%case v13 of { %conalt Prelude.EqOrd.MkOrd(v4, v5, v6, v7, v8, v9, v10, v11) => %let v12 = (v8 @ (v2)) in (v12 @ (v1)) Nothing })
+Prelude.Types.{rangeFromTo_Range_$a:1} = [0, 1]: %let v20 = (%let v2 = (Builtin.snd(v0)) in (Builtin.snd(v2))) in (%case v20 of { %conalt Prelude.Num.MkNeg(v3, v4, v5) => %case v3 of { %conalt Prelude.Num.MkNum(v6, v7, v8) => %let v18 = (v6 @ (v1)) in (%let v19 = (%let v17 = (%let v9 = (Builtin.snd(v0)) in (Builtin.snd(v9))) in (%case v17 of { %conalt Prelude.Num.MkNeg(v10, v11, v12) => %case v10 of { %conalt Prelude.Num.MkNum(v13, v14, v15) => %let v16 = (1) in (v15 @ (v16)) Nothing } Nothing })) in (v18 @ (v19))) Nothing } Nothing })
+Prelude.Types.{rangeFromTo_Range_$a:0} = [0, 1, 2]: %let v13 = (%let v3 = (Builtin.snd(v0)) in (Builtin.fst(v3))) in (%case v13 of { %conalt Prelude.EqOrd.MkOrd(v4, v5, v6, v7, v8, v9, v10, v11) => %let v12 = (v9 @ (v2)) in (v12 @ (v1)) Nothing })
+Prelude.Types.pure = [0]: %let v1 = (%con _builtin.NIL()) in (%con _builtin.CONS(v0, v1))
+Prelude.Types.null = [0]: %case v0 of { %conalt _builtin.NIL() => 1| %conalt _builtin.CONS(v1, v2) => 0 Nothing }
+Prelude.Types.foldr = [0, 1, 2]: %case v2 of { %conalt _builtin.NIL() => v1| %conalt _builtin.CONS(v3, v4) => %let v5 = (v0 @ (v3)) in (%let v6 = (Prelude.Types.foldr(v0, v1, v4)) in (v5 @ (v6))) Nothing }
+Prelude.Types.foldl = [0, 1, 2]: %case v2 of { %conalt _builtin.NIL() => v1| %conalt _builtin.CONS(v3, v4) => %let v6 = (%let v5 = (v0 @ (v1)) in (v5 @ (v3))) in (Prelude.Types.foldl(v0, v6, v4)) Nothing }
+Prelude.Types.foldlM = [0, 1, 2, 3]: %let v11 = (<Prelude.Types.{foldlM_Foldable_List:1} underapp 2>(v0, v1)) in (%let v12 = (%case v0 of { %conalt Prelude.Interfaces.MkMonad(v4, v5, v6) => %case v4 of { %conalt Prelude.Interfaces.MkApplicative(v7, v8, v9) => %let v10 = (v8 @ ([__])) in (v10 @ (v2)) Nothing } Nothing }) in (Prelude.Types.foldl(v11, v12, v3)))
+Prelude.Types.{foldlM_Foldable_List:1} = [0, 1, 3, 2]: %case v0 of { %conalt Prelude.Interfaces.MkMonad(v4, v5, v6) => %let v9 = (%let v8 = (%let v7 = (v5 @ ([__])) in (v7 @ ([__]))) in (v8 @ (v3))) in (%let v10 = (<Prelude.Types.{foldlM_Foldable_List:0} underapp 1>(v2, v1)) in (v9 @ (v10))) Nothing }
+Prelude.Types.{foldlM_Foldable_List:0} = [0, 1, 2]: Prelude.Basics.flip(v1, v0, v2)
+Prelude.Types.foldMap = [0, 1, 2]: %let v5 = (<Prelude.Types.{foldMap_Foldable_List:0} underapp 2>(v0, v1)) in (%let v6 = (%case v0 of { %conalt _builtin.CONS(v3, v4) => v4 Nothing }) in (Prelude.Types.foldl(v5, v6, v2)))
+Prelude.Types.{foldMap_Foldable_List:0} = [0, 1, 3, 2]: %case v0 of { %conalt _builtin.CONS(v4, v5) => %let v6 = (v4 @ (v3)) in (%let v7 = (v1 @ (v2)) in (v6 @ (v7))) Nothing }
+Prelude.Types.takeUntil = [0, 1]: %case v1 of { %conalt _builtin.CONS(v2, v3) => %let v7 = (v0 @ (v2)) in (%case v7 of { %constalt(1) => %let v4 = (%con _builtin.NIL()) in (%con _builtin.CONS(v2, v4))| %constalt(0) => %let v6 = (%let v5 = (v3 @ ([__])) in (Prelude.Types.takeUntil(v0, v5))) in (%con _builtin.CONS(v2, v6)) Nothing }) Nothing }
+Prelude.Types.prim__integerToNat = [0]: %let v2 = (%let v1 = (0) in (%op <=Integer(v1, v0))) in (%case v2 of { %constalt(0) => 0 Just v0 })
+Prelude.Types.elemBy = [0, 1, 2]: %case v0 of { %conalt Prelude.Interfaces.MkFoldable(v3, v4, v5, v6, v7, v8) => %let v14 = (%let v12 = (%let v9 = (v8 @ ([__])) in (v9 @ ([__]))) in (%let v13 = (%let v10 = (<Prelude.Types.{elemBy:0} underapp 2>()) in (%let v11 = (0) in (%con _builtin.CONS(v10, v11)))) in (v12 @ (v13)))) in (%let v15 = (v1 @ (v2)) in (v14 @ (v15))) Nothing }
+Prelude.Types.{elemBy:0} = [1, 0]: Prelude.Interfaces.Bool.Semigroup.<+>(v1, v0)
+Prelude.Types.elem = [0, 1, 2]: %let v5 = (%case v1 of { %conalt _builtin.CONS(v3, v4) => v3 Nothing }) in (Prelude.Types.elemBy(v0, v5, v2))
+Prelude.Types.countFrom = [0, 1]: %let v2 = (<Prelude.Types.{countFrom:0} underapp 1>(v0, v1)) in (%con _builtin.CONS(v0, v2))
+Prelude.Types.{countFrom:0} = [0, 1, 2]: %let v3 = (v1 @ (v0)) in (Prelude.Types.countFrom(v3, v1))
+Prelude.Types.Right = Constructor tag Just 1 arity 1 newtype by Nothing
+Prelude.Types.Left = Constructor tag Just 0 arity 1 newtype by Nothing
+Prelude.Num.mod = [0, 1]: %let v5 = (%let v3 = (%let v2 = (0) in (%op cast-Integer-Int(v2))) in (__idric_one_step_4(v1, v3))) in (%case v5 of { %constalt(0) => %op %Int(v0, v1) Just %let v4 = ("Unhandled input for Prelude.Num.case block in mod at Prelude.Num:131:3--133:40") in (%op crash([__], v4)) })
+Prelude.Num.div = [0, 1]: %let v5 = (%let v3 = (%let v2 = (0) in (%op cast-Integer-Int(v2))) in (__idric_one_step_4(v1, v3))) in (%case v5 of { %constalt(0) => %op /Int(v0, v1) Just %let v4 = ("Unhandled input for Prelude.Num.case block in div at Prelude.Num:128:3--130:40") in (%op crash([__], v4)) })
+Prelude.Num.MkNum = Constructor tag Just 0 arity 3 newtype by Nothing
+Prelude.Num.MkNeg = Constructor tag Just 0 arity 3 newtype by Nothing
+Prelude.Num.MkIntegral = Constructor tag Just 0 arity 3 newtype by Nothing
+Prelude.EqOrd.min = [0, 1]: %let v2 = (__idric_one_step_6(v0, v1)) in (%case v2 of { %constalt(1) => v0| %constalt(0) => v1 Nothing })
+Prelude.EqOrd.max = [0, 1]: %let v2 = (Prelude.EqOrd.>(v0, v1)) in (%case v2 of { %constalt(1) => v0| %constalt(0) => v1 Nothing })
+__idric_one_step_0 = [0, 1]: %let v3 = (__idric_one_step_5(v0, v1)) in (%case v3 of { %constalt(1) => 0| %constalt(0) => %let v2 = (__idric_one_step_3(v0, v1)) in (%case v2 of { %constalt(1) => 1| %constalt(0) => 2 Nothing }) Nothing })
+__idric_one_step_1 = [0, 1]: %let v3 = (__idric_one_step_6(v0, v1)) in (%case v3 of { %constalt(1) => 0| %constalt(0) => %let v2 = (__idric_one_step_4(v0, v1)) in (%case v2 of { %constalt(1) => 1| %constalt(0) => 2 Nothing }) Nothing })
+Prelude.EqOrd.> = [0, 1]: %let v2 = (%op >Int(v0, v1)) in (%case v2 of { %constalt(0) => 0 Just 1 })
+Prelude.EqOrd.>= = [0, 1]: %let v2 = (%op >=Int(v0, v1)) in (%case v2 of { %constalt(0) => 0 Just 1 })
+__idric_one_step_2 = [0, 1]: %let v2 = (%op ==String(v0, v1)) in (%case v2 of { %constalt(0) => 0 Just 1 })
+__idric_one_step_3 = [0, 1]: %let v2 = (%op ==Integer(v0, v1)) in (%case v2 of { %constalt(0) => 0 Just 1 })
+__idric_one_step_4 = [0, 1]: %let v2 = (%op ==Int(v0, v1)) in (%case v2 of { %constalt(0) => 0 Just 1 })
+__idric_one_step_5 = [0, 1]: %let v2 = (%op <Integer(v0, v1)) in (%case v2 of { %constalt(0) => 0 Just 1 })
+__idric_one_step_6 = [0, 1]: %let v2 = (%op <Int(v0, v1)) in (%case v2 of { %constalt(0) => 0 Just 1 })
+Prelude.EqOrd.<= = [0, 1]: %let v2 = (%op <=Int(v0, v1)) in (%case v2 of { %constalt(0) => 0 Just 1 })
+__idric_one_step_7 = [0, 1]: %let v2 = (__idric_one_step_2(v0, v1)) in (%case v2 of { %constalt(1) => 0| %constalt(0) => 1 Nothing })
+__idric_one_step_8 = [0, 1]: %let v2 = (__idric_one_step_4(v0, v1)) in (%case v2 of { %constalt(1) => 0| %constalt(0) => 1 Nothing })
+Prelude.EqOrd.compareInteger = [0, 1]: __idric_one_step_0(v0, v1)
+Prelude.EqOrd.MkOrd = Constructor tag Just 0 arity 8 newtype by Nothing
+Prelude.Interfaces.Bool.Semigroup.<+> = [0, 1]: %case v0 of { %constalt(1) => 1| %constalt(0) => v1 Nothing }
+Prelude.Interfaces.when = [0, 1, 2]: %case v1 of { %constalt(1) => v2 @ ([__])| %constalt(0) => %case v0 of { %conalt Prelude.Interfaces.MkApplicative(v3, v4, v5) => %let v6 = (v4 @ ([__])) in (v6 @ ([__])) Nothing } Nothing }
+Prelude.Interfaces.MkMonad = Constructor tag Just 0 arity 3 newtype by Nothing
+Prelude.Interfaces.MkFoldable = Constructor tag Just 0 arity 6 newtype by Nothing
+Prelude.Interfaces.MkApplicative = Constructor tag Just 0 arity 3 newtype by Nothing
+Prelude.IO.map = [0, 1, 2]: %let v3 = (v1 @ (v2)) in (v0 @ (v3))
+PrimIO.unsafePerformIO = [0]: %let v1 = (<PrimIO.{unsafePerformIO:0} underapp 1>(v0)) in (PrimIO.unsafeCreateWorld(v1))
+PrimIO.{unsafePerformIO:0} = [0, 1]: v0 @ (v1)
+PrimIO.unsafeCreateWorld = [0]: %let v1 = (%MkWorld) in (v0 @ (v1))
+PrimIO.prim__nullAnyPtr = Foreign call ["C:idris2_isNull, libidris2_support, idris_support.h", "javascript:lambda:x=>x===undefined||x===null?1:0"] [Ptr] -> Int
+System.File.Support.ok = [0, 1]: %case v0 of { %conalt _builtin.CONS(v2, v3) => %case v2 of { %conalt Prelude.Interfaces.MkMonad(v4, v5, v6) => %case v4 of { %conalt Prelude.Interfaces.MkApplicative(v7, v8, v9) => %let v10 = (v8 @ ([__])) in (%let v11 = (%con Prelude.Types.Right(v1)) in (v10 @ (v11))) Nothing } Nothing } Nothing }
+System.File.Error.returnError = [0]: %case v0 of { %conalt _builtin.CONS(v1, v2) => %case v1 of { %conalt Prelude.Interfaces.MkMonad(v3, v4, v5) => %let v13 = (%let v11 = (%let v6 = (v4 @ ([__])) in (v6 @ ([__]))) in (%let v12 = (%case v0 of { %conalt _builtin.CONS(v7, v8) => %let v9 = (v8 @ ([__])) in (%let v10 = (<System.File.Error.{returnError:0} underapp 1>()) in (v9 @ (v10))) Nothing }) in (v11 @ (v12)))) in (%let v14 = (<System.File.Error.{returnError:1} underapp 1>(v0)) in (v13 @ (v14))) Nothing } Nothing }
+System.File.Error.{returnError:1} = [0, 1]: %case v0 of { %conalt _builtin.CONS(v2, v3) => %case v2 of { %conalt Prelude.Interfaces.MkMonad(v4, v5, v6) => %case v4 of { %conalt Prelude.Interfaces.MkApplicative(v7, v8, v9) => %let v13 = (v8 @ ([__])) in (%let v14 = (%let v12 = (%case v1 of { %constalt(0) => %con System.File.Error.FileReadError()| %constalt(1) => %con System.File.Error.FileWriteError()| %constalt(2) => %con System.File.Error.FileNotFound()| %constalt(3) => %con System.File.Error.PermissionDenied()| %constalt(4) => %con System.File.Error.FileExists() Just %let v11 = (%let v10 = (5) in (%op -Int(v1, v10))) in (%con System.File.Error.GenericFileError(v11)) }) in (%con Prelude.Types.Left(v12))) in (v13 @ (v14))) Nothing } Nothing } Nothing }
+System.File.Error.{returnError:0} = [0]: System.File.Error.prim__fileErrno(v0)
+System.File.Error.prim__fileErrno = Foreign call ["C:idris2_fileErrno, libidris2_support, idris_file.h", "node:support:fileErrno,support_system_file"] [%World] -> IORes Int
+System.File.Error.PermissionDenied = Constructor tag Just 4 arity 0 newtype by Nothing
+System.File.Error.GenericFileError = Constructor tag Just 0 arity 1 newtype by Nothing
+System.File.Error.FileWriteError = Constructor tag Just 2 arity 0 newtype by Nothing
+System.File.Error.FileReadError = Constructor tag Just 1 arity 0 newtype by Nothing
+System.File.Error.FileNotFound = Constructor tag Just 3 arity 0 newtype by Nothing
+System.File.Error.FileExists = Constructor tag Just 5 arity 0 newtype by Nothing
+System.File.Handle.prim__open = Foreign call ["C:idris2_openFile, libidris2_support, idris_file.h", "node:support:openFile,support_system_file"] [String, String, %World] -> IORes Ptr
+System.File.Handle.prim__close = Foreign call ["C:idris2_closeFile, libidris2_support, idris_file.h", "node:lambda:(fp) => require('fs').closeSync(fp.fd)"] [Ptr, %World] -> IORes Unit
+System.File.Handle.openFile = [0, 1, 2]: %case v0 of { %conalt _builtin.CONS(v3, v4) => %case v3 of { %conalt Prelude.Interfaces.MkMonad(v5, v6, v7) => %let v15 = (%let v13 = (%let v8 = (v6 @ ([__])) in (v8 @ ([__]))) in (%let v14 = (%case v0 of { %conalt _builtin.CONS(v9, v10) => %let v11 = (v10 @ ([__])) in (%let v12 = (<System.File.Handle.{openFile:0} underapp 1>(v1, v2)) in (v11 @ (v12))) Nothing }) in (v13 @ (v14)))) in (%let v16 = (<System.File.Handle.{openFile:1} underapp 1>(v0)) in (v15 @ (v16))) Nothing } Nothing }
+System.File.Handle.{openFile:1} = [0, 1]: %let v5 = (%let v3 = (PrimIO.prim__nullAnyPtr(v1)) in (%let v4 = (%let v2 = (0) in (%op cast-Integer-Int(v2))) in (__idric_one_step_8(v3, v4)))) in (%case v5 of { %constalt(1) => System.File.Error.returnError(v0)| %constalt(0) => System.File.Support.ok(v0, v1) Nothing })
+System.File.Handle.{openFile:0} = [0, 1, 2]: %let v3 = (System.File.Mode.modeStr(v1)) in (System.File.Handle.prim__open(v0, v3, v2))
+System.File.Handle.closeFile = [0, 1]: %case v0 of { %conalt _builtin.CONS(v2, v3) => %let v4 = (v3 @ ([__])) in (%let v5 = (<System.File.Handle.{closeFile:0} underapp 1>(v1)) in (v4 @ (v5))) Nothing }
+System.File.Handle.{closeFile:0} = [0, 1]: System.File.Handle.prim__close(v0, v1)
+System.File.Mode.modeStr = [0]: %case v0 of { %constalt(0) => %let v1 = (System.Info.isWindows()) in (%case v1 of { %constalt(1) => "rb"| %constalt(0) => "r" Nothing })| %constalt(1) => %let v2 = (System.Info.isWindows()) in (%case v2 of { %constalt(1) => "wb"| %constalt(0) => "w" Nothing })| %constalt(2) => %let v3 = (System.Info.isWindows()) in (%case v3 of { %constalt(1) => "ab"| %constalt(0) => "a" Nothing })| %constalt(3) => %let v4 = (System.Info.isWindows()) in (%case v4 of { %constalt(1) => "rb+"| %constalt(0) => "r+" Nothing })| %constalt(4) => %let v5 = (System.Info.isWindows()) in (%case v5 of { %constalt(1) => "wb+"| %constalt(0) => "w+" Nothing })| %constalt(5) => %let v6 = (System.Info.isWindows()) in (%case v6 of { %constalt(1) => "ab+"| %constalt(0) => "a+" Nothing }) Nothing }
+System.Info.os = []: %extprim System.Info.prim__os()
+System.Info.isWindows = []: %let v17 = (%let v8 = (%let v0 = (<System.Info.{isWindows:0} underapp 5>()) in (%let v1 = (<System.Info.{isWindows:1} underapp 5>()) in (%let v2 = (<System.Info.{isWindows:2} underapp 2>()) in (%let v3 = (<System.Info.{isWindows:3} underapp 7>()) in (%let v4 = (<System.Info.{isWindows:4} underapp 2>()) in (%let v5 = (<System.Info.{isWindows:5} underapp 5>()) in (%con Prelude.Interfaces.MkFoldable(v0, v1, v2, v3, v4, v5)))))))) in (%let v9 = (%let v6 = (<System.Info.{isWindows:6} underapp 2>()) in (%let v7 = (<System.Info.{isWindows:7} underapp 2>()) in (%con _builtin.CONS(v6, v7)))) in (%let v10 = (System.Info.os()) in (Prelude.Types.elem(v8, v9, v10))))) in (%let v18 = (%let v15 = ("windows") in (%let v16 = (%let v13 = ("mingw32") in (%let v14 = (%let v11 = ("cygwin32") in (%let v12 = (%con _builtin.NIL()) in (%con _builtin.CONS(v11, v12)))) in (%con _builtin.CONS(v13, v14)))) in (%con _builtin.CONS(v15, v16)))) in (v17 @ (v18)))
+System.Info.{isWindows:7} = [1, 0]: __idric_one_step_7(v1, v0)
+System.Info.{isWindows:6} = [1, 0]: __idric_one_step_2(v1, v0)
+System.Info.{isWindows:5} = [4, 3, 2, 1, 0]: Prelude.Types.foldMap(v2, v1, v0)
+System.Info.{isWindows:4} = [1, 0]: v0
+System.Info.{isWindows:3} = [6, 5, 4, 3, 2, 1, 0]: Prelude.Types.foldlM(v3, v2, v1, v0)
+System.Info.{isWindows:2} = [1, 0]: Prelude.Types.null(v0)
+System.Info.{isWindows:1} = [4, 3, 2, 1, 0]: Prelude.Types.foldl(v2, v1, v0)
+System.Info.{isWindows:0} = [4, 3, 2, 1, 0]: Prelude.Types.foldr(v2, v1, v0)
+System.File.Buffer.writeBufferData = [0, 1, 2, 3, 4]: %case v0 of { %conalt _builtin.CONS(v5, v6) => %case v5 of { %conalt Prelude.Interfaces.MkMonad(v7, v8, v9) => %let v17 = (%let v15 = (%let v10 = (v8 @ ([__])) in (v10 @ ([__]))) in (%let v16 = (%case v0 of { %conalt _builtin.CONS(v11, v12) => %let v13 = (v12 @ ([__])) in (%let v14 = (<System.File.Buffer.{writeBufferData:0} underapp 1>(v1, v2, v3, v4)) in (v13 @ (v14))) Nothing }) in (v15 @ (v16)))) in (%let v18 = (<System.File.Buffer.{writeBufferData:1} underapp 1>(v0, v4)) in (v17 @ (v18))) Nothing } Nothing }
+System.File.Buffer.{writeBufferData:1} = [0, 1, 2]: %let v25 = (__idric_one_step_4(v2, v1)) in (%case v25 of { %constalt(1) => %case v0 of { %conalt _builtin.CONS(v3, v4) => %case v3 of { %conalt Prelude.Interfaces.MkMonad(v5, v6, v7) => %case v5 of { %conalt Prelude.Interfaces.MkApplicative(v8, v9, v10) => %let v11 = (v9 @ ([__])) in (%let v12 = (%con Prelude.Types.Right([__])) in (v11 @ (v12))) Nothing } Nothing } Nothing }| %constalt(0) => %case v0 of { %conalt _builtin.CONS(v13, v14) => %case v13 of { %conalt Prelude.Interfaces.MkMonad(v15, v16, v17) => %case v15 of { %conalt Prelude.Interfaces.MkApplicative(v18, v19, v20) => %let v23 = (v19 @ ([__])) in (%let v24 = (%let v22 = (%let v21 = (%con System.File.Error.FileWriteError()) in (%con _builtin.CONS(v21, v2))) in (%con Prelude.Types.Left(v22))) in (v23 @ (v24))) Nothing } Nothing } Nothing } Nothing })
+System.File.Buffer.{writeBufferData:0} = [0, 1, 2, 3, 4]: System.File.Buffer.prim__writeBufferData(v0, v1, v2, v3, v4)
+System.File.Buffer.readBufferData = [0, 1, 2, 3, 4]: %case v0 of { %conalt _builtin.CONS(v5, v6) => %case v5 of { %conalt Prelude.Interfaces.MkMonad(v7, v8, v9) => %let v17 = (%let v15 = (%let v10 = (v8 @ ([__])) in (v10 @ ([__]))) in (%let v16 = (%case v0 of { %conalt _builtin.CONS(v11, v12) => %let v13 = (v12 @ ([__])) in (%let v14 = (<System.File.Buffer.{readBufferData:0} underapp 1>(v1, v2, v3, v4)) in (v13 @ (v14))) Nothing }) in (v15 @ (v16)))) in (%let v18 = (<System.File.Buffer.{readBufferData:1} underapp 1>(v0)) in (v17 @ (v18))) Nothing } Nothing }
+System.File.Buffer.{readBufferData:1} = [0, 1]: %let v25 = (%let v3 = (%let v2 = (0) in (%op cast-Integer-Int(v2))) in (Prelude.EqOrd.>=(v1, v3))) in (%case v25 of { %constalt(1) => %case v0 of { %conalt _builtin.CONS(v4, v5) => %case v4 of { %conalt Prelude.Interfaces.MkMonad(v6, v7, v8) => %case v6 of { %conalt Prelude.Interfaces.MkApplicative(v9, v10, v11) => %let v12 = (v10 @ ([__])) in (%let v13 = (%con Prelude.Types.Right(v1)) in (v12 @ (v13))) Nothing } Nothing } Nothing }| %constalt(0) => %case v0 of { %conalt _builtin.CONS(v14, v15) => %case v14 of { %conalt Prelude.Interfaces.MkMonad(v16, v17, v18) => %case v16 of { %conalt Prelude.Interfaces.MkApplicative(v19, v20, v21) => %let v23 = (v20 @ ([__])) in (%let v24 = (%let v22 = (%con System.File.Error.FileReadError()) in (%con Prelude.Types.Left(v22))) in (v23 @ (v24))) Nothing } Nothing } Nothing } Nothing })
+System.File.Buffer.{readBufferData:0} = [0, 1, 2, 3, 4]: System.File.Buffer.prim__readBufferData(v0, v1, v2, v3, v4)
+System.File.Buffer.prim__writeBufferData = Foreign call ["C:idris2_writeBufferData, libidris2_support, idris_file.h", "node:lambda:(f,b,l,m) => require('fs').writeSync(f.fd,b,l,m)"] [Ptr, Buffer, Int, Int, %World] -> IORes Int
+System.File.Buffer.prim__readBufferData = Foreign call ["C:idris2_readBufferData, libidris2_support, idris_file.h", "node:lambda:(f,b,l,m) => require('fs').readSync(f.fd,b,l,m)"] [Ptr, Buffer, Int, Int, %World] -> IORes Int
+Data.Buffer.prim__newBuffer = Foreign call ["scheme:blodwen-new-buffer", "RefC:newBuffer", "node:lambda:s=>Buffer.alloc(s)"] [Int, %World] -> IORes Buffer
+Data.Buffer.newBuffer = [0, 1]: %let v28 = (%let v3 = (%let v2 = (0) in (%op cast-Integer-Int(v2))) in (Prelude.EqOrd.>=(v1, v3))) in (%case v28 of { %constalt(1) => %case v0 of { %conalt _builtin.CONS(v4, v5) => %case v4 of { %conalt Prelude.Interfaces.MkMonad(v6, v7, v8) => %let v16 = (%let v14 = (%let v9 = (v7 @ ([__])) in (v9 @ ([__]))) in (%let v15 = (%case v0 of { %conalt _builtin.CONS(v10, v11) => %let v12 = (v11 @ ([__])) in (%let v13 = (<Data.Buffer.{newBuffer:0} underapp 1>(v1)) in (v12 @ (v13))) Nothing }) in (v14 @ (v15)))) in (%let v17 = (<Data.Buffer.{newBuffer:1} underapp 1>(v0)) in (v16 @ (v17))) Nothing } Nothing }| %constalt(0) => %case v0 of { %conalt _builtin.CONS(v18, v19) => %case v18 of { %conalt Prelude.Interfaces.MkMonad(v20, v21, v22) => %case v20 of { %conalt Prelude.Interfaces.MkApplicative(v23, v24, v25) => %let v26 = (v24 @ ([__])) in (%let v27 = (%con _builtin.NOTHING()) in (v26 @ (v27))) Nothing } Nothing } Nothing } Nothing })
+Data.Buffer.{newBuffer:1} = [0, 1]: %case v0 of { %conalt _builtin.CONS(v2, v3) => %case v2 of { %conalt Prelude.Interfaces.MkMonad(v4, v5, v6) => %case v4 of { %conalt Prelude.Interfaces.MkApplicative(v7, v8, v9) => %let v10 = (v8 @ ([__])) in (%let v11 = (%con _builtin.JUST(v1)) in (v10 @ (v11))) Nothing } Nothing } Nothing }
+Data.Buffer.{newBuffer:0} = [0, 1]: Data.Buffer.prim__newBuffer(v0, v1)
+System.cast = [0]: %case v0 of { %conalt _builtin.NIL() => 0| %conalt _builtin.CONS(v1, v2) => v1 Nothing }
+System.prim__getArgCount = Foreign call ["scheme:blodwen-arg-count", "C:idris2_getArgCount, libidris2_support, idris_support.h", "node:lambda:() => process.argv.length - 1"] [%World] -> IORes Int
+System.prim__getArg = Foreign call ["scheme:blodwen-arg", "C:idris2_getArg, libidris2_support, idris_support.h", "node:lambda:n => process.argv[n + 1]"] [Int, %World] -> IORes String
+System.prim__exit = Foreign call ["C:exit, libc 6", "node:lambda:c => process.exit(c)"] [Int, %World] -> IORes Unit
+System.getArgs = [0]: %case v0 of { %conalt _builtin.CONS(v1, v2) => %case v1 of { %conalt Prelude.Interfaces.MkMonad(v3, v4, v5) => %let v13 = (%let v11 = (%let v6 = (v4 @ ([__])) in (v6 @ ([__]))) in (%let v12 = (%case v0 of { %conalt _builtin.CONS(v7, v8) => %let v9 = (v8 @ ([__])) in (%let v10 = (<System.{getArgs:0} underapp 1>()) in (v9 @ (v10))) Nothing }) in (v11 @ (v12)))) in (%let v14 = (<System.{getArgs:17} underapp 1>(v0)) in (v13 @ (v14))) Nothing } Nothing }
+System.{getArgs:17} = [0, 1]: %let v41 = (%let v3 = (%let v2 = (0) in (%op cast-Integer-Int(v2))) in (Prelude.EqOrd.>(v1, v3))) in (%case v41 of { %constalt(1) => %let v28 = (<System.{getArgs:1} underapp 2>(v0)) in (%let v29 = (%let v25 = (%let v22 = (%let v4 = ({csegen:52}()) in (%let v5 = (<System.{getArgs:2} underapp 2>()) in (%let v6 = (<System.{getArgs:3} underapp 2>()) in (%con Prelude.Num.MkIntegral(v4, v5, v6))))) in (%let v23 = (%let v20 = (%let v9 = (%let v7 = (<System.{getArgs:4} underapp 2>()) in (%let v8 = (<System.{getArgs:5} underapp 2>()) in (%con _builtin.CONS(v7, v8)))) in (%let v10 = (<System.{getArgs:6} underapp 2>()) in (%let v11 = (<System.{getArgs:7} underapp 2>()) in (%let v12 = (<System.{getArgs:8} underapp 2>()) in (%let v13 = (<System.{getArgs:9} underapp 2>()) in (%let v14 = (<System.{getArgs:10} underapp 2>()) in (%let v15 = (<System.{getArgs:11} underapp 2>()) in (%let v16 = (<System.{getArgs:12} underapp 2>()) in (%con Prelude.EqOrd.MkOrd(v9, v10, v11, v12, v13, v14, v15, v16)))))))))) in (%let v21 = (%let v17 = ({csegen:52}()) in (%let v18 = (<System.{getArgs:13} underapp 1>()) in (%let v19 = (<System.{getArgs:14} underapp 2>()) in (%con Prelude.Num.MkNeg(v17, v18, v19))))) in (%con _builtin.CONS(v20, v21)))) in (%con _builtin.CONS(v22, v23)))) in (%let v26 = (0) in (%let v27 = (%let v24 = (1) in (%op -Int(v1, v24))) in (Prelude.Types.rangeFromTo(v25, v26, v27))))) in (%let v30 = (<System.{getArgs:16} underapp 1>(v0)) in (Prelude.Basics.flip(v28, v29, v30))))| %constalt(0) => %case v0 of { %conalt _builtin.CONS(v31, v32) => %case v31 of { %conalt Prelude.Interfaces.MkMonad(v33, v34, v35) => %case v33 of { %conalt Prelude.Interfaces.MkApplicative(v36, v37, v38) => %let v39 = (v37 @ ([__])) in (%let v40 = (%con _builtin.NIL()) in (v39 @ (v40))) Nothing } Nothing } Nothing } Nothing })
+System.{getArgs:16} = [0, 1]: %case v0 of { %conalt _builtin.CONS(v2, v3) => %let v4 = (v3 @ ([__])) in (%let v5 = (<System.{getArgs:15} underapp 1>(v1)) in (v4 @ (v5))) Nothing }
+System.{getArgs:15} = [0, 1]: System.prim__getArg(v0, v1)
+System.{getArgs:14} = [1, 0]: %op -Int(v1, v0)
+System.{getArgs:13} = [0]: %let v1 = (0) in (%op -Int(v1, v0))
+System.{getArgs:12} = [1, 0]: Prelude.EqOrd.min(v1, v0)
+System.{getArgs:11} = [1, 0]: Prelude.EqOrd.max(v1, v0)
+System.{getArgs:10} = [1, 0]: Prelude.EqOrd.>=(v1, v0)
+System.{getArgs:9} = [1, 0]: Prelude.EqOrd.<=(v1, v0)
+System.{getArgs:8} = [1, 0]: Prelude.EqOrd.>(v1, v0)
+System.{getArgs:7} = [1, 0]: __idric_one_step_6(v1, v0)
+System.{getArgs:6} = [1, 0]: __idric_one_step_1(v1, v0)
+System.{getArgs:5} = [1, 0]: __idric_one_step_8(v1, v0)
+System.{getArgs:4} = [1, 0]: __idric_one_step_4(v1, v0)
+System.{getArgs:3} = [1, 0]: Prelude.Num.mod(v1, v0)
+System.{getArgs:2} = [1, 0]: Prelude.Num.div(v1, v0)
+System.{getArgs:1} = [0, 2, 1]: %let v8 = (%case v0 of { %conalt _builtin.CONS(v3, v4) => %case v3 of { %conalt Prelude.Interfaces.MkMonad(v5, v6, v7) => v5 Nothing } Nothing }) in (Prelude.Types.traverse(v8, v2, v1))
+System.{getArgs:0} = [0]: System.prim__getArgCount(v0)
+System.exitWith = [0, 1]: %case v0 of { %conalt _builtin.CONS(v2, v3) => %let v4 = (v3 @ ([__])) in (%let v5 = (<System.{exitWith:0} underapp 1>(v1)) in (v4 @ (v5))) Nothing }
+System.{exitWith:0} = [0, 1]: %let v2 = (System.cast(v0)) in (System.prim__exit(v2, v1))
+definitions_end
+end

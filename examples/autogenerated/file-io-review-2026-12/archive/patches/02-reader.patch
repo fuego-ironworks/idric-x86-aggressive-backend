@@ -1,0 +1,278 @@
+diff --git a/backend/native_file_io.py b/backend/native_file_io.py
+--- a/backend/native_file_io.py
++++ b/backend/native_file_io.py
+@@ -2,9 +2,11 @@
+ """Direct x86-64 ELF file-reading runtime fixture for Linux and NetBSD.
+ 
+ This is a target-level I/O acceptance program, NOT YET compiler-produced
+-from a checked Idriç IO expression. It reads argv[1] in fixed-size chunks,
+-retries EINTR and short writes, and copies raw bytes to stdout; it never
+-opens the file for writing or modifies the source. Python runs only at
++from a checked Idriç IO expression. It takes exactly one input path and
++refuses to copy a regular file onto itself through stdout. The check runs
++after process entry and cannot undo truncation by shell redirection.
++It reads in fixed-size chunks and retries interrupted transfers and short
++writes. Python runs only at
+ cross-compile time; the output executable has no Python/libc dependencies.
+ """
+ 
+@@ -21,9 +23,18 @@
+ 
+ # NetBSD syscall numbers: sys/sys/syscall.h; Linux numbers: asm/unistd_64.h.
+ SYSCALLS = {
+-    "linux-x86_64": dict(exit=60, read=0, write=1, open=2, close=3),
+-    "netbsd-x86_64": dict(exit=1, read=3, write=4, open=5, close=6),
++    "linux-x86_64": dict(exit=60, read=0, write=1, open=2, close=3, fstat=5),
++    "netbsd-x86_64": dict(exit=1, read=3, write=4, open=5, close=6, fstat=440),
+ }
++# Native amd64 struct stat: 64-bit device and inode, 32-bit mode.
++# Linux arch/x86/include/uapi/asm/stat.h and NetBSD sys/sys/stat.h (__fstat50).
++# The read buffer doubles as a single stat scratch area before any reads.
++STAT_OFFSETS = {
++    "linux-x86_64": dict(device=0, inode=8, mode=24),
++    "netbsd-x86_64": dict(device=0, inode=16, mode=8),
++}
++FILE_TYPE_MASK = 0o170000
++REGULAR_FILE = 0o100000
+ BUFFER_BYTES = 65536
+ RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI = range(8)
+ R8, R9, R10, R11, R12, R13 = range(8, 14)
+@@ -156,13 +167,45 @@
+         encoder.jump(b"\x0f\x84", label, "je")
+         encoder.jump(b"\xe9", failure, "jmp")
+ 
++    def check_regular_file(label: str, *, stdout: bool) -> None:
++        encoder.label(label)
++        if stdout:
++            encoder.reg_imm(RDI, 1)
++        else:
++            encoder.reg_reg(RDI, RBX)
++        encoder.lea_rsp(RSI)
++        checked_syscall("fstat", label + "_error")
++        # Mask the 32-bit mode before comparing. Never test permissions.
++        offset = STAT_OFFSETS[target]["mode"]
++        encoder.emit(b"\x8b\x84\x24" + struct.pack("<i", offset),
++                     f"mov eax, [rsp + {offset}] ; st_mode")
++        encoder.emit(b"\x25" + struct.pack("<I", FILE_TYPE_MASK), "and eax, S_IFMT")
++        encoder.cmp_rax_signed32(REGULAR_FILE)
++        encoder.jump(b"\x0f\x85", "read_again", "jne")
++
+     encoder.cmp_argc_two()
+-    encoder.jump(b"\x0f\x82", "usage_error", "jb")
++    encoder.jump(b"\x0f\x85", "usage_error", "jne")
++    encoder.label("open_again")
+     encoder.mov_from_rsp(RDI, 16)  # argv[1] at process entry
+     encoder.reg_imm(RSI, 0)       # O_RDONLY (no mode argument needed)
+     checked_syscall("open", "open_error")
+     encoder.reg_reg(RBX, RAX)     # file descriptor, survives kernel syscalls
++    encoder.cmp_rax_signed32(1)   # open reused a closed stdout
++    encoder.jump(b"\x0f\x84", "close_after_error", "je")
+     encoder.sub_rsp(BUFFER_BYTES) # writable stack buffer; no heap or libc
++
++    # Compare open descriptors, including hard links and inherited redirections.
++    # R12/R13 are free until the first write loop.
++    check_regular_file("stat_input", stdout=False)
++    encoder.mov_from_rsp(R12, STAT_OFFSETS[target]["device"])
++    encoder.mov_from_rsp(R13, STAT_OFFSETS[target]["inode"])
++    check_regular_file("stat_stdout", stdout=True)
++    encoder.mov_from_rsp(RAX, STAT_OFFSETS[target]["device"])
++    encoder.bin_reg(0x39, RAX, R12, "cmp")
++    encoder.jump(b"\x0f\x85", "read_again", "jne")
++    encoder.mov_from_rsp(RAX, STAT_OFFSETS[target]["inode"])
++    encoder.bin_reg(0x39, RAX, R13, "cmp")
++    encoder.jump(b"\x0f\x84", "close_after_error", "je")
+ 
+     encoder.label("read_again")
+     encoder.reg_reg(RDI, RBX)
+@@ -180,7 +223,7 @@
+     encoder.reg_reg(RDX, R12)
+     checked_syscall("write", "write_error")
+     encoder.test_reg(RAX)
+-    encoder.jump(b"\x0f\x84", "io_error", "jz") # zero progress is not success
++    encoder.jump(b"\x0f\x84", "close_after_error", "jz") # zero progress is not success
+     encoder.bin_reg(0x29, R12, RAX, "sub")
+     encoder.bin_reg(0x01, R13, RAX, "add")
+     encoder.test_reg(R12)
+@@ -192,14 +235,24 @@
+     checked_syscall("close", "io_error")
+     exit_status(0)
+ 
+-    encoder.label("read_error")
+-    retry_if_intr("read_again", "io_error")
+-    encoder.label("write_error")
+-    retry_if_intr("write_remaining", "io_error")
++    for label, retry in (("stat_input_error", "stat_input"),
++                         ("stat_stdout_error", "stat_stdout"),
++                         ("read_error", "read_again"),
++                         ("write_error", "write_remaining")):
++        encoder.label(label)
++        retry_if_intr(retry, "close_after_error")
+     encoder.label("open_error")
++    encoder.cmp_rax_signed32(4 if netbsd else -4)
++    encoder.jump(b"\x0f\x84", "open_again", "je")
+     exit_status(66)              # EX_NOINPUT
+     encoder.label("usage_error")
+     exit_status(64)              # EX_USAGE
++    encoder.label("close_after_error")
++    # Preserve the original I/O failure. Never retry close on a possibly
++    # released descriptor or turn successful cleanup into successful I/O.
++    encoder.reg_reg(RDI, RBX)
++    encoder.reg_imm(RAX, numbers["close"])
++    encoder.syscall("close")
+     encoder.label("io_error")
+     exit_status(74)              # EX_IOERR
+     return encoder.finish()
+diff --git a/docs/netbsd-amd64-file-io.md b/docs/netbsd-amd64-file-io.md
+--- a/docs/netbsd-amd64-file-io.md
++++ b/docs/netbsd-amd64-file-io.md
+@@ -8,11 +8,21 @@
+ The host Python 3 encoder emits static direct x86-64 ELF64. The resulting
+ program needs no Python, C compiler, linker, libc, CRT, RefC, or Chez.
+ 
+-It takes one filename in argv[1], opens O_RDONLY, reads in 65,536-byte
+-chunks to a stack buffer, retries EINTR and partial writes, writes raw
+-bytes to stdout, closes input and exits:
+-0 success, 64 missing argument, 66 open failure, 74 read/write/close error.
+-It performs no mailbox writes, renames, deletes, locking or journaling.
++It takes exactly one filename in argv[1], opens O_RDONLY, reads in 65,536-byte
++chunks to a stack buffer and writes raw bytes to stdout. It retries interrupted
++open, fstat, read and write operations and loops on partial writes. It attempts
++close once at EOF or on a returned error after opening the file.
++
++Exit codes are 0 for success, 64 for the wrong argument count, 66 for open
++failure and 74 for descriptor checks or returned read, write or close errors.
++A signal such as SIGPIPE can terminate the process before error handling.
++The exit code alone cannot distinguish all failure stages.
++
++For a regular input file the reader checks the opened descriptors before
++copying. It refuses regular-file stdout with the same device and inode,
++including a hard link. The reader cannot undo truncation by the shell
++before startup. Always choose a separate destination. The fixture never
++locks the input or takes a snapshot of a growing file.
+ 
+ Code: backend/native_file_io.py
+ Linux native tests use NUL bytes, high bytes, CRLF and multiple chunks.
+@@ -22,6 +32,11 @@
+ ## Native ABI
+ 
+ NetBSD sys/sys/syscall.h lists exit=1, read=3, write=4, open=5, close=6.
++For amd64, NetBSD [__fstat50, number 440](https://github.com/NetBSD/src/blob/netbsd-10/sys/sys/syscall.h#L1225-L1226)
++uses [device, inode and mode at byte offsets 0, 16 and 8](https://github.com/NetBSD/src/blob/netbsd-10/sys/sys/stat.h#L59-L63).
++Linux [fstat, number 5](https://github.com/torvalds/linux/blob/v6.6/arch/x86/entry/syscalls/syscall_64.tbl#L16)
++uses [offsets 0, 8 and 24](https://github.com/torvalds/linux/blob/v6.6/arch/x86/include/uapi/asm/stat.h#L83-L89).
++Both compare 64-bit device and inode values and mask the 32-bit mode.
+ Syscall arguments are rdi/rsi/rdx/r10/r8/r9. The kernel sets carry for
+ failure and returns positive errno in rax; Linux uses negative errno
+ and different syscall numbers. The generated code keeps these separate.
+diff --git a/tests/test_native_file_io.py b/tests/test_native_file_io.py
+--- a/tests/test_native_file_io.py
++++ b/tests/test_native_file_io.py
+@@ -7,6 +7,7 @@
+ import tempfile
+ import unittest
+ from pathlib import Path
++from unittest.mock import patch
+ 
+ from backend.elf64 import CODE_OFFSET, ELF_BASE, NETBSD_10_ABI_VERSION, netbsd_ident_note, write_elf
+ from backend.native_file_io import BUFFER_BYTES, SYSCALLS, cross_compile
+@@ -15,9 +16,22 @@
+ class NetBSDFileIOTests(unittest.TestCase):
+     def test_syscall_numbers_are_target_specific(self):
+         self.assertEqual(SYSCALLS['netbsd-x86_64'],
+-                         dict(exit=1, read=3, write=4, open=5, close=6))
++                         dict(exit=1, read=3, write=4, open=5, close=6, fstat=440))
+         self.assertEqual(SYSCALLS['linux-x86_64'],
+-                         dict(exit=60, read=0, write=1, open=2, close=3))
++                         dict(exit=60, read=0, write=1, open=2, close=3, fstat=5))
++
++    def test_netbsd_descriptor_identity_in_machine_code(self):
++        # Inspect emitted amd64 bytes independently of the instruction listing.
++        # __fstat50(fd, rsp), branch on carry, then test st_mode at +8.
++        code = cross_compile('netbsd-x86_64')[0][CODE_OFFSET:]
++        fstat = bytes.fromhex('48 8d 34 24 48 b8 b8 01 00 00 00 00 00 00 0f 05 0f 82')
++        self.assertEqual(code.count(fstat), 2)
++        mode_test = bytes.fromhex('8b 84 24 08 00 00 00 25 00 f0 00 00 48 3d 00 80 00 00')
++        self.assertEqual(code.count(mode_test), 2)
++        # Preserve and compare all 64 bits of st_dev at +0 and st_ino at +16.
++        self.assertIn(bytes.fromhex('4c 8b a4 24 00 00 00 00 4c 8b ac 24 10 00 00 00'), code)
++        self.assertIn(bytes.fromhex('48 8b 84 24 00 00 00 00 4c 39 e0 0f 85'), code)
++        self.assertIn(bytes.fromhex('48 8b 84 24 10 00 00 00 4c 39 e8 0f 84'), code)
+ 
+     def test_netbsd_note_segment(self):
+         binary, listing = cross_compile('netbsd-x86_64')
+@@ -76,12 +90,74 @@
+                 self.assertEqual(result.stdout,content)
+                 self.assertEqual(result.stderr,b'')
+             self.assertEqual(subprocess.run([elf],capture_output=True).returncode,64)
++            source.write_bytes(b'bytes')
++            extra = subprocess.run([elf, source, 'unexpected'], capture_output=True, timeout=3)
++            self.assertEqual((extra.returncode, extra.stdout, extra.stderr), (64, b'', b''))
+             self.assertEqual(subprocess.run([elf,folder/'not-here'],capture_output=True).returncode,66)
+-            source.write_bytes(b'bytes')
+             result=subprocess.run([elf,source],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                                   preexec_fn=lambda: os.close(1))
+             self.assertEqual(result.returncode,74)
+ 
++    @unittest.skipUnless(platform.system()=='Linux' and platform.machine()=='x86_64',
++                         'native execution requires Linux x86-64')
++    def test_regular_file_aliases_are_refused_before_first_write(self):
++        import resource
++
++        def bound_file_growth():
++            # A regression could repeatedly copy the data it just appended.
++            resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))
++
++        with tempfile.TemporaryDirectory() as root:
++            folder = Path(root)
++            reader = folder / 'reader'
++            reader.write_bytes(cross_compile('linux-x86_64')[0])
++            reader.chmod(0o755)
++            source = folder / 'source'
++            source.write_bytes(b'\x00\xff\r\nAB')
++            content = source.read_bytes()
++            hardlink = folder / 'hardlink'
++            hardlink.hardlink_to(source)
++            other = folder / 'other'
++            separate = b'123456'
++            other.write_bytes(separate)
++            for path, status, expected in ((source, 74, content), (hardlink, 74, content),
++                                           (other, 0, separate + content)):
++                # Keep controls independent even if an earlier case grew the file.
++                source.write_bytes(content)
++                with self.subTest(path=path.name), path.open('ab') as destination:
++                    result = subprocess.run([reader, source], stdout=destination,
++                                            stderr=subprocess.PIPE, timeout=3,
++                                            preexec_fn=bound_file_growth)
++                    self.assertEqual((result.returncode, result.stderr), (status, b''))
++                    self.assertEqual(path.read_bytes(), expected)
++                    self.assertEqual(source.read_bytes(), content)
++
++    @unittest.skipUnless(platform.system()=='Linux' and platform.machine()=='x86_64',
++                         'native execution requires Linux x86-64')
++    def test_error_paths_reach_close_with_the_opened_input(self):
++        with tempfile.TemporaryDirectory() as root:
++            folder = Path(root)
++            reader = folder / 'reader'
++            source = folder / 'source'
++            source.write_bytes(b'ab')
++            destination = folder / 'destination'
++            destination.touch()
++            # The real reader must exit 74 on both errors. An instrumented
++            # copy turns close(fd) into exit(fd) to observe attempted cleanup.
++            # With all three standard fds open and close_fds=True, open gets 3.
++            for close_number, expected in ((3, 74), (60, 3)):
++                with patch.dict(SYSCALLS['linux-x86_64'], close=close_number):
++                    reader.write_bytes(cross_compile('linux-x86_64')[0])
++                reader.chmod(0o755)
++                for path in (folder, source):
++                    with self.subTest(probe=close_number, path=path), destination.open('rb') as readonly:
++                        # Reading a directory fails. Reading a file succeeds
++                        # but writing to this read-only stdout fails.
++                        result = subprocess.run([reader, path], stdin=subprocess.DEVNULL,
++                                                stdout=readonly, stderr=subprocess.PIPE,
++                                                close_fds=True, timeout=3)
++                        self.assertEqual((result.returncode, result.stderr), (expected, b''))
++
+ 
+ if __name__=='__main__':
+     unittest.main()

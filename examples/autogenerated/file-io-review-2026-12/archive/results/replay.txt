@@ -1,0 +1,50 @@
+before 36 focused unit tests passed
+Six original closures: 12 byte-identical images, 6 Linux executions
+All nine Linux process argument cases passed
+linux-x86_64 changed-getArg REJECTED unsupported_call
+linux-x86_64 changed-putChar ACCEPTED identical ELF True
+linux-x86_64 wrong-type ACCEPTED identical ELF True
+linux-x86_64 missing ACCEPTED identical ELF True
+linux-x86_64 recursive_call BinaryFilePrefix.main -> {{csegen:13}:0} -> System.{getArgs:17} -> Prelude.Types.rangeFromTo -> Prelude.Types.takeUntil -> Prelude.Types.takeUntil output exists: False
+netbsd-x86_64 changed-getArg REJECTED unsupported_call
+netbsd-x86_64 changed-putChar ACCEPTED identical ELF True
+netbsd-x86_64 wrong-type ACCEPTED identical ELF True
+netbsd-x86_64 missing ACCEPTED identical ELF True
+netbsd-x86_64 recursive_call BinaryFilePrefix.main -> {{csegen:13}:0} -> System.{getArgs:17} -> Prelude.Types.rangeFromTo -> Prelude.Types.takeUntil -> Prelude.Types.takeUntil output exists: False
+OrderedDirect 9c62681989279e393128f2837e54ec05261945a6be2537dcd09375fb0b2ac5a5 b'AB'
+ReversedClosure d9c8536bcc1b214fa69eea79b4d7d514d19b0c12b344acbf19b8bf556afd7e6c b'BA'
+Bare output path, installed program has the expected bytes:
+elf_sha256	9c62681989279e393128f2837e54ec05261945a6be2537dcd09375fb0b2ac5a5
+stdout_hex	4241
+stage	semantic_result	PASS	4241
+before ordinary wrong expectation rejected
+before optimized wrong expectation MISSED
+candidate 41 focused unit tests passed
+Six original closures: 12 byte-identical images, 6 Linux executions
+All nine Linux process argument cases passed
+linux-x86_64 changed-getArg REJECTED unsupported_call
+linux-x86_64 changed-putChar REJECTED unsupported_putchar_declaration
+linux-x86_64 wrong-type REJECTED unsupported_putchar_declaration
+linux-x86_64 missing REJECTED unsupported_putchar_declaration
+linux-x86_64 recursive_call BinaryFilePrefix.main -> {{csegen:13}:0} -> System.{getArgs:17} -> Prelude.Types.rangeFromTo -> Prelude.Types.takeUntil -> Prelude.Types.takeUntil output exists: False
+netbsd-x86_64 changed-getArg REJECTED unsupported_call
+netbsd-x86_64 changed-putChar REJECTED unsupported_putchar_declaration
+netbsd-x86_64 wrong-type REJECTED unsupported_putchar_declaration
+netbsd-x86_64 missing REJECTED unsupported_putchar_declaration
+netbsd-x86_64 recursive_call BinaryFilePrefix.main -> {{csegen:13}:0} -> System.{getArgs:17} -> Prelude.Types.rangeFromTo -> Prelude.Types.takeUntil -> Prelude.Types.takeUntil output exists: False
+OrderedDirect 9c62681989279e393128f2837e54ec05261945a6be2537dcd09375fb0b2ac5a5 b'AB'
+ReversedClosure d9c8536bcc1b214fa69eea79b4d7d514d19b0c12b344acbf19b8bf556afd7e6c b'BA'
+Bare output path, installed program has the expected bytes:
+elf_sha256	9c62681989279e393128f2837e54ec05261945a6be2537dcd09375fb0b2ac5a5
+stdout_hex	4142
+stage	semantic_result	FAIL	expected=4241,actual=4142,stderr=
+candidate ordinary wrong expectation rejected
+candidate optimized wrong expectation rejected
+mismatched source and header: source_digest_mismatch
+original source vs recombined source: 39dc4abb13acab7da99e4fb0dc89005d20128e47955ab7dcc0011316d7aba4b8 bdae6fe37d81b50b3e1de052bd52449b9b1834335c252f22ba054b83a1aa9878
+unchanged body: True
+swapped handoff digest: 69d22108d1ff3b02257e3c46301ff8c76d2daf806bb9b5c7d30ff7a9e903b1ca
+same ELF as original: True same ELF as claimed source: False
+Reproduced emitter outcomes including the unused comparison.
+Original reader failed both bounded alias controls. Patched reader passed.
+Audit reproduced. File reader still stopped before ELF generation. NetBSD execution was not attempted.

@@ -1,0 +1,52 @@
+diff --git a/scripts/check_process_arguments.py b/scripts/check_process_arguments.py
+--- a/scripts/check_process_arguments.py
++++ b/scripts/check_process_arguments.py
+@@ -6,6 +6,12 @@
+ from pathlib import Path
+ 
+ from backend.idric_x86 import compile_artifact
++
++
++def require(condition, diagnostic):
++    # This is an acceptance check. It must also run under optimized Python.
++    if not condition:
++        raise SystemExit(diagnostic)
+ 
+ 
+ def main(compiler_repository, output):
+@@ -17,18 +23,19 @@
+     artifacts = [output / f"process-{iteration}.one-step" for iteration in (1, 2)]
+     for artifact in artifacts:
+         subprocess.run([compiler, "--emit-one-step", source, "-o", artifact], check=True)
+-    assert artifacts[0].read_bytes() == artifacts[1].read_bytes(), "compiler handoff changed"
++    require(artifacts[0].read_bytes() == artifacts[1].read_bytes(), "compiler handoff changed")
+ 
+     for target in ("linux-x86_64", "netbsd-x86_64"):
+         programs = [output / f"{target}-{iteration}.elf" for iteration in (1, 2)]
+         for artifact, program in zip(artifacts, programs):
+             compile_artifact(artifact, program, program.with_suffix(".listing"), source, target=target)
+-        assert programs[0].read_bytes() == programs[1].read_bytes(), target
+-        assert programs[0].with_suffix(".listing").read_bytes() == programs[1].with_suffix(".listing").read_bytes()
++        require(programs[0].read_bytes() == programs[1].read_bytes(), f"{target}: ELF changed")
++        require(programs[0].with_suffix(".listing").read_bytes() ==
++                programs[1].with_suffix(".listing").read_bytes(), f"{target}: listing changed")
+         header = subprocess.check_output(["readelf", "-h", "-l", "-n", programs[0]])
+-        assert b"Advanced Micro Devices X86-64" in header
++        require(b"Advanced Micro Devices X86-64" in header, f"{target}: unexpected architecture")
+         if target == "netbsd-x86_64":
+-            assert b"NetBSD" in header
++            require(b"NetBSD" in header, f"{target}: missing NetBSD note")
+             continue
+         rows = ["case\targc\tstdout_hex\texit"]
+         cases = [
+@@ -44,7 +51,9 @@
+         ]
+         for label, arguments, expected in cases:
+             run = subprocess.run([programs[0], *arguments], capture_output=True, timeout=5)
+-            assert (run.stdout, run.stderr, run.returncode) == (expected, b"", 0), (label, run)
++            require((run.stdout, run.stderr, run.returncode) == (expected, b"", 0),
++                    f"{label}: expected {expected!r}, observed {run.stdout!r}, "
++                    f"stderr={run.stderr!r}, exit={run.returncode}")
+             rows.append(f"{label}\t{1 + len(arguments)}\t{run.stdout.hex()}\t{run.returncode}")
+         (output / "native-arguments.tsv").write_text("\n".join(rows) + "\n")
+         print("\n".join(rows))
