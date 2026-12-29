@@ -1,0 +1,53 @@
+module H264Transform
+
+Position : Type
+Position = Int
+
+ScaledCoefficient : Type
+ScaledCoefficient = Int
+
+Residual : Type
+Residual = Int
+
+Luma : Type
+Luma = Int
+
+-- Read a signed coefficient in the current 4×4 block, after inverse scaling.
+%foreign "idric:read_i16_4x4"
+coefficient : Position → Position → ScaledCoefficient
+
+-- H.264 (02/2016) §8.5.12.2. Halving a negative odd input rounds down.
+inverse_line : Position → Int → Int → Int → Int → Int
+inverse_line position dc first second third =
+  let even_sum = dc + second
+      even_difference = dc − second
+      odd_difference = prim__shr_Int first 1 − third
+      odd_sum = first + prim__shr_Int third 1
+  in case position of
+       0 ⇒ even_sum + odd_sum
+       1 ⇒ even_difference + odd_difference
+       2 ⇒ even_difference − odd_difference
+       _ ⇒ even_sum − odd_sum
+
+horizontal : Position → Position → Int
+horizontal row column =
+  inverse_line column (coefficient row 0) (coefficient row 1)
+                      (coefficient row 2) (coefficient row 3)
+
+residual : Position → Position → Residual
+residual row column =
+  let unrounded = inverse_line row (horizontal 0 column) (horizontal 1 column)
+                                   (horizontal 2 column) (horizontal 3 column)
+  in prim__shr_Int (unrounded + 32) 6
+
+reconstruct : Luma → Residual → Luma
+reconstruct prediction correction =
+  let sample = prediction + correction
+  in if sample < 0 then 0 else if 255 < sample then 255 else sample
+
+%foreign "idric:map_i16_u8_4x4"
+process_blocks : (Position → Position → Residual) →
+                 (Luma → Residual → Luma) → PrimIO ()
+
+main : IO ()
+main = primIO (process_blocks residual reconstruct)

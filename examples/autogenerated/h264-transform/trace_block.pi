@@ -1,0 +1,50 @@
+"""Summarize guest instructions for the pinned first 4×4, excluding host work."""
+import sys
+from builtins import ValueError
+from pathlib import Path
+
+
+arguments ∈ list[str] ← sys.argv
+listing ∈ list[str] ← Path(arguments[1]).read_text().splitlines()
+counts ∈ dict[int, int] ← {}
+total ← 0
+load_address ← -1
+for line in listing:
+    counts[int(line[:4], 16)] ← 0
+    if line.endswith("movsx rax,word [rbp+2*rax]"):
+        load_address ← int(line[:4], 16)
+registers ∈ list[str] ← Path(arguments[2]).read_text().splitlines()
+samples ∈ list[int] ← []
+for line in registers:
+    if line.startswith("RAX="):
+        accumulator ← int(line[4:20], 16)
+    if line.startswith("RIP="):
+        offset ← int(line[4:20], 16) - 0x401000
+        counts[offset] ← counts[offset] + 1
+        total ← total + 1
+        if offset == load_address:
+            samples.append(accumulator)
+if len(samples) != 256 or total == 0:
+    raise ValueError("wrong guest trace")
+for index in range(256):
+    if samples[index] != index % 16:
+        raise ValueError("unexpected coefficient address")
+loads ← 0
+stores ← 0
+shifts ← 0
+print("offset\tcount\tinstruction")
+for line in listing:
+    count ← counts[int(line[:4], 16)]
+    operation ∈ str ← line[45:]
+    if operation.startswith("mov [rsp"):
+        stores ← stores + count
+    elif operation.startswith("mov ") and operation.__contains__("[rsp"):
+        loads ← loads + count
+    if operation.startswith("sar "):
+        shifts ← shifts + count
+    print(line[:4] + "\t" + str(count) + "\t" + operation)
+print("total\t" + str(total) + "\tguest instructions including stream loop")
+print("total\t" + str(len(samples)) + "\tsigned coefficient reads")
+print("total\t" + str(loads) + "\texplicit 64-bit stack loads")
+print("total\t" + str(stores) + "\texplicit 64-bit stack stores")
+print("total\t" + str(shifts) + "\tarithmetic right shifts")

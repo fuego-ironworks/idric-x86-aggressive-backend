@@ -1,0 +1,172 @@
+"""Replay visible, pre-deblocking 4×4 luma calls from two OpenH264 decodes."""
+import hashlib
+import lzma
+import struct
+import subprocess
+import sys
+from builtins import ValueError, bytearray, list
+from pathlib import Path
+
+
+def digest(data ∈ bytes) → str:
+    result ∈ str ← hashlib.sha256(data).hexdigest()
+    return result
+
+
+def samples(field ∈ str, size ∈ int) → list[int]:
+    values ∈ list[int] ← []
+    fields ∈ list[str] ← field.split(",")
+    for item in fields:
+        values.append(int(item))
+    if len(values) != size:
+        raise ValueError("incomplete block")
+    return values
+
+
+requests ∈ bytearray ← bytearray()
+expected ∈ bytearray ← bytearray()
+cases ∈ list[str] ← []
+predictions ∈ dict[str, bytes] ← {}
+joined ∈ list[str] ← []
+nonzero ∈ list[str] ← []
+
+
+def location(height ∈ str, fields ∈ list[str]) → str:
+    position ∈ str ← ",".join(fields[:3])
+    return height + "p frame,x,y " + position
+
+
+def motion(program ∈ str, height ∈ str, count ∈ int, expected_hash ∈ str) → None:
+    trace ∈ bytes ← lzma.decompress(Path(__file__).with_name(height + ".luma.tsv.xz").read_bytes())
+    rows ∈ list[str] ← trace.decode("ascii").splitlines()
+    if len(rows) != count or digest(trace) != expected_hash:
+        raise ValueError("wrong motion capture for " + height)
+    # Relocate each 9×9 reference window in one padded plane. Translate
+    # the destination with it so the signed quarter-vector is unchanged.
+    # Supply headroom for the observed [-97,194] and [-32,35] displacements.
+    stride ← 919
+    plane ∈ list[int] ← list(bytes(stride × 800))
+    queries ∈ bytearray ← bytearray()
+    headers ∈ list[bytes] ← []
+    for i in range(count):
+        fields ∈ list[str] ← rows[i].split("\t")
+        if int(fields[0]) != int(fields[3]) + 1:
+            raise ValueError("unexpected reference frame")
+        dx ← int(fields[4]) - 4 × int(fields[1])
+        dy ← int(fields[5]) - 4 × int(fields[2])
+        left ← 64 + 12 × (i % 64)
+        top ← 32 + 12 × (i // 64)
+        support ← samples(fields[6], 81)
+        for y in range(9):
+            offset ← (top + y) × stride + left
+            plane[offset:offset + 9] ← support[9 × y:9 × y + 9]
+        x ← left + 2 - dx // 4
+        y0 ← top + 2 - dy // 4
+        queries.extend(struct.pack("<5i", x, y0, dx, dy, -1))
+        headers.append(struct.pack("<3i", dx, dy, -1))
+    header ∈ bytes ← struct.pack("<3i", 900, 800, stride)
+    request ← header + bytes(plane) + bytes(queries)
+    result ∈ object ← subprocess.run([program], input=request, capture_output=True, timeout=60)
+    actual ∈ bytes ← result.stdout
+    status ∈ int ← result.returncode
+    errors ∈ bytes ← result.stderr
+    if status != 0 or len(errors) != 0 or len(actual) != count × 268:
+        raise ValueError("motion process failed")
+    for i in range(count):
+        fields ∈ list[str] ← rows[i].split("\t")
+        key ← location(height, fields)
+        start ← i × 268
+        if actual[start:start + 12] != headers[i]:
+            raise ValueError("wrong motion response " + key)
+        tile ← b""
+        for y in range(4):
+            offset ← start + 12 + 16 × y
+            tile ← tile + actual[offset:offset + 4]
+        if tile != bytes(samples(fields[7], 16)) or predictions.get(key):
+            raise ValueError("duplicate or incorrect fractional prediction " + key)
+        predictions[key] ← tile
+    print("PASS", height, count, "fractional 4x4 tiles")
+
+
+def clips(height ∈ str, count ∈ int, expected_hash ∈ str) → None:
+    trace ∈ bytes ← lzma.decompress(Path(__file__).with_name(height + ".tsv.xz").read_bytes())
+    rows ∈ list[str] ← trace.decode("ascii").splitlines()
+    if len(rows) != count or digest(trace) != expected_hash:
+        raise ValueError("wrong reference capture for " + height)
+    for row in rows:
+        fields ∈ list[str] ← row.split("\t")
+        key ← location(height, fields)
+        coefficients ← samples(fields[3], 16)
+        predictor ← bytes(samples(fields[4], 16))
+        pixels ← samples(fields[5], 16)
+        if predictions.get(key):
+            if predictions[key] != predictor:
+                raise ValueError("unexpected prediction at transform input " + key)
+            predictor ← predictions[key]
+            joined.append(key)
+            if predictor != bytes(pixels):
+                nonzero.append(key)
+        # The decoder returned strictly interior pixels for every captured
+        # sample. Only then is the residual uniquely recoverable.
+        residual ∈ list[int] ← []
+        for i in range(16):
+            if pixels[i] <= 0 or pixels[i] >= 255:
+                raise ValueError("ambiguous residual at " + row)
+            residual.append(pixels[i] - predictor[i])
+        for value in coefficients:
+            requests.extend(struct.pack("<h", value))
+        requests.extend(predictor)
+        for difference in residual:
+            expected.extend(struct.pack("<i", difference))
+        expected.extend(bytes(pixels))
+        cases.append(key)
+
+
+def require_output(program ∈ str, request ∈ bytes, answer ∈ bytes, status ∈ int) → None:
+    result ∈ object ← subprocess.run([program], input=request, capture_output=True, timeout=30)
+    exit_code ∈ int ← result.returncode
+    actual ∈ bytes ← result.stdout
+    errors ∈ bytes ← result.stderr
+    if exit_code != status or len(errors) != 0 or len(actual) != len(answer):
+        raise ValueError("exit " + str(exit_code) + " bytes " + str(len(actual)) + " " + str(errors))
+    for index in range(len(answer)):
+        if actual[index] != answer[index]:
+            raise ValueError(cases[index // 80] + " byte " + str(index % 80) +
+                             " expected " + str(answer[index]) + " got " + str(actual[index]))
+
+
+arguments ∈ list[str] ← sys.argv
+motion(arguments[4], "720", 576, "819c40e007b0c594441abca1b99f48239991f1db8364dec5978c38d6c41a15a6")
+motion(arguments[4], "1080", 3724, "f8157992b8bfd1c40a1c705669f7c592db71ea6352c86eb44039c6f4814c1efe")
+clips("720", 5282, "ee3fc4c8ac1e20360b09810e19ed42f5df4a8255fe476ed2afd23f79d2ec8911")
+clips("1080", 11194, "4f84581fec349b9004b04ab3638dec5d8d687a575c1b39a40579c68d9bb681cc")
+data ← bytes(requests)
+answer ← bytes(expected)
+Path(arguments[2]).write_bytes(data)
+Path(arguments[3]).write_bytes(answer)
+require_output(arguments[1], data, answer, 0)
+if len(joined) != 20 or len(nonzero) != 18:
+    raise ValueError("wrong motion and residual intersection")
+print("PASS", len(joined), "generated predictors fed into reconstruction,", len(nonzero), "with nonzero residual")
+print("PASS", len(cases), "OpenH264 blocks,", 16 × len(cases), "residuals and reconstructed pixels")
+print("input", digest(data))
+print("output", digest(answer))
+require_output(arguments[1], b"", b"", 0)
+for length in range(1, 48):
+    require_output(arguments[1], data[:48 + length], answer[:80], 1)
+print("PASS empty stream and all 47 incomplete trailing records")
+
+# Distinguish executing checked callbacks from a hardwired codec opcode.
+control_data ∈ bytearray ← bytearray()
+transpose ∈ bytearray ← bytearray()
+for index in range(16):
+    control_data.extend(struct.pack("<h", index - 8))
+    transpose.extend(struct.pack("<i", 4 × (index % 4) + index // 4 - 8))
+control_data.extend(bytes(16).replace(b"\x00", b"\x80"))
+for index in range(16):
+    transpose.append(136 - 4 × (index % 4) - index // 4)
+require_output(arguments[5], bytes(control_data), bytes(transpose), 0)
+for invalid in range(1, 7):
+    record ← bytes(30) + bytes([invalid]) + bytes(17)
+    require_output(arguments[5], record, b"", 1)
+print("PASS checked transpose, signed index bounds, i32 and byte range guards")

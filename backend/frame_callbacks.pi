@@ -1,4 +1,4 @@
-"""Lower the two static Idriç callbacks of a checked luma-block action."""
+"""Lower a checked pair of static Idriç callbacks over a read-only block."""
 import re
 from builtins import isinstance, list, setattr
 from graphlib import CycleError, TopologicalSorter
@@ -19,10 +19,10 @@ def foreign(artifact ∈ CheckedArtifact, contract ∈ str) → str:
     return names[0]
 
 
-def callbacks(entry ∈ FunctionDef, action ∈ str) → list[str]:
+def callbacks(entry ∈ FunctionDef, action ∈ str, arity ∈ int) → list[str]:
     # Exactly two empty environments. Bindings are consumed in the same
     # order, followed by the unmodified world token from main.
-    binding ← r"%let v([0-9]+) = \(<([^ <>()]+) underapp 3>\(\)\) in \("
+    binding ← r"%let v([0-9]+) = \(<([^ <>()]+) underapp " + str(arity) + r">\(\)\) in \("
     pattern ← binding + binding + r"([^ ()]+)\(v\1, v\3, v([0-9]+)\)\)\)"
     match ∈ object ← re.fullmatch(pattern, entry.body_text)
     if not match or len(entry.arguments) != 1:
@@ -107,20 +107,31 @@ class FrameLowerer(Lowerer):
 def emit_callbacks(assembler ∈ Assembler, artifact ∈ CheckedArtifact) → None:
     sample ← foreign(artifact, '["idric:luma_at_edge"] [Int, Int] -> Int')
     action ← foreign(artifact, '["idric:luma_blocks_16"] [Int -> Int -> Int -> Int, Int -> Int -> Int -> Int, %World] -> IORes Unit')
+    emit_pair(assembler, artifact, sample, action, 3, ["frame:fractional", "frame:rank"])
+
+
+def emit_block_callbacks(assembler ∈ Assembler, artifact ∈ CheckedArtifact) → None:
+    sample ← foreign(artifact, '["idric:read_i16_4x4"] [Int, Int] -> Int')
+    action ← foreign(artifact, '["idric:map_i16_u8_4x4"] [Int -> Int -> Int, Int -> Int -> Int, %World] -> IORes Unit')
+    emit_pair(assembler, artifact, sample, action, 2, ["frame:map", "frame:combine"])
+
+
+def emit_pair(assembler ∈ Assembler, artifact ∈ CheckedArtifact, sample ∈ str,
+              action ∈ str, arity ∈ int, labels ∈ list[str]) → None:
     functions ∈ dict[str, FunctionDef] ← parse_functions(artifact)
     entry ∈ str ← _main_name(functions)
-    targets ← callbacks(functions[entry], action)
+    targets ← callbacks(functions[entry], action, arity)
     lowerer ← FrameLowerer(artifact, functions)
     setattr(lowerer, "assembler", assembler)
     setattr(lowerer, "sample", sample)
-    labels ← ["frame:fractional", "frame:rank"]
     for index in range(2):
         target ← targets[index]
-        if not functions.get(target) or len(functions[target].arguments) != 3:
+        if not functions.get(target) or len(functions[target].arguments) != arity:
             raise UnsupportedError("frame_callback_arity", target)
         assembler.label(labels[index])
         assembler.rel32(b"\xe9", "function:" + target, "jmp " + target)
-        lowerer.pending.append(target)
+        if index == 0 or target != targets[0]:
+            lowerer.pending.append(target)
 
     while lowerer.pending:
         name ∈ str ← lowerer.pending.pop(0)

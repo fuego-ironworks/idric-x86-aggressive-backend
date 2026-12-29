@@ -1,0 +1,28 @@
+module BlockControl
+
+-- Same interfaces, entirely different callbacks. The bottom right value
+-- selects boundary tests. No invalid record should emit even a partial block.
+%foreign "idric:read_i16_4x4"
+entry : Int → Int → Int
+
+transpose : Int → Int → Int
+transpose row column =
+  case entry 3 3 of
+    1 ⇒ entry (row + 1) column
+    2 ⇒ entry row (column − 1)
+    3 ⇒ 2147483648
+    4 ⇒ 0 − 2147483649
+    _ ⇒ entry column row
+
+combine : Int → Int → Int
+combine prediction value =
+  case entry 3 3 of
+    5 ⇒ 256
+    6 ⇒ 0 − 1
+    _ ⇒ prediction − value
+
+%foreign "idric:map_i16_u8_4x4"
+process_blocks : (Int → Int → Int) → (Int → Int → Int) → PrimIO ()
+
+main : IO ()
+main = primIO (process_blocks transpose combine)

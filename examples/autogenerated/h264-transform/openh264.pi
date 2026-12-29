@@ -1,0 +1,55 @@
+"""Optional direct check of the bounded stress cases against OpenH264 2.6.0."""
+import ctypes
+import hashlib
+import struct
+import sys
+from builtins import ValueError, setattr
+from pathlib import Path
+
+
+arguments ∈ list[str] ← sys.argv
+library ∈ Path ← Path(arguments[1])
+identity ∈ str ← hashlib.sha256(library.read_bytes()).hexdigest()
+if identity != "2b8a86d5facc5318353ac7a75d578f45b139e293e22ec32562b8829bde82e508":
+    raise ValueError("expected the tested Debian x86-64 OpenH264 2.6.0 library")
+decoder ∈ object ← ctypes.CDLL(str(library.resolve()))
+setattr(decoder._ZN7WelsDec16IdctResAddPred_cEPhiPs, "restype", None)
+setattr(decoder._ZN7WelsDec16IdctResAddPred_cEPhiPs, "argtypes", [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p])
+data ∈ bytes ← Path(arguments[2]).read_bytes()
+actual ∈ bytes ← Path(arguments[3]).read_bytes()
+if len(data) != 4402 × 48 or len(actual) != 4402 × 80:
+    raise ValueError("wrong stress corpus")
+checked ← 0
+clipped ← 0
+for index in range(4402):
+    start ← index × 48
+    values ∈ list[int] ← struct.unpack_from("<16h", data, start)
+    bounded ← True
+    for value in values:
+        if value > 640 or value < -640:
+            bounded ← False
+    if not bounded:
+        continue
+    # Within this domain the residual fits [-123,123]. Bias by 128 so
+    # the decoder's byte result uniquely determines its signed value.
+    for bias in [True, False]:
+        coefficients ∈ object ← ctypes.create_string_buffer(data[start:start + 32])
+        original ← data[start + 32:start + 48]
+        initial ∈ bytes ← original if not bias else b"".ljust(16, b"\x80")
+        destination ∈ object ← ctypes.create_string_buffer(initial)
+        decoder._ZN7WelsDec16IdctResAddPred_cEPhiPs(destination, 4, coefficients)
+        raw ∈ bytes ← destination.raw
+        for i in range(16):
+            if bias:
+                result ∈ list[int] ← struct.unpack_from("<i", actual, 80 × index + 4 × i)
+                if result[0] != raw[i] - 128:
+                    raise ValueError("signed residual mismatch at " + str(index))
+            else:
+                if actual[80 × index + 64 + i] != raw[i]:
+                    raise ValueError("reconstructed sample mismatch at " + str(index))
+                if raw[i] == 0 or raw[i] == 255:
+                    clipped ← clipped + 1
+    checked ← checked + 1
+if checked < 2048 or clipped == 0:
+    raise ValueError("insufficient coverage")
+print("PASS", checked, "bounded stress blocks against OpenH264, endpoint pixels", clipped)

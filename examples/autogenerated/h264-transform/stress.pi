@@ -1,0 +1,80 @@
+"""Independent matrix expansion, signed rounding, clipping and width probes."""
+import hashlib
+import random
+import struct
+import subprocess
+import sys
+from builtins import ValueError, bytearray
+from pathlib import Path
+
+
+# Each weight has denominator two. Floor each positive half of an input
+# before applying its sign. A negative half weight means -floor(x/2).
+# The two-dimensional map is not linear over the integers.
+weights ← [[2, 2, 2, 1], [2, 1, -2, -2], [2, -1, -2, 2], [2, -2, 2, -1]]
+
+
+def projection(values ∈ list[int], start ∈ int, stride ∈ int, lane ∈ int) → int:
+    total ← 0
+    for k in range(4):
+        weight ← weights[lane][k]
+        value ← values[start + k × stride]
+        magnitude ← value if weight == 2 or weight == -2 else value // 2
+        total ← total + (magnitude if weight > 0 else -magnitude)
+    return total
+
+
+requests ∈ bytearray ← bytearray()
+expected ∈ bytearray ← bytearray()
+
+
+def check(coefficients ∈ list[int], prediction ∈ bytes) → None:
+    rows ∈ list[int] ← []
+    pixels ∈ bytearray ← bytearray()
+    for i in range(16):
+        requests.extend(struct.pack("<h", coefficients[i]))
+        rows.append(projection(coefficients, 4 × (i // 4), 1, i % 4))
+    requests.extend(prediction)
+    for j in range(16):
+        raw ← projection(rows, j % 4, 4, j // 4)
+        residual ← (raw + 32) // 64
+        expected.extend(struct.pack("<i", residual))
+        value ← prediction[j] + residual
+        pixels.append(0 if value < 0 else 255 if value > 255 else value)
+    expected.extend(pixels)
+
+
+# Include exact ties, an order discriminator at index 5, and the wire extremes.
+predictor ← bytes([0, 1, 127, 128, 129, 254, 255, 16, 8, 255, 0, 1, 128, 225, 226, 66])
+for level in [-32768, -32767, -65, -64, -63, -33, -32, -31, -1, 0, 1, 31, 32, 33, 63, 64, 65, 32767]:
+    for position in range(16):
+        impulse ∈ list[int] ← []
+        for index in range(16):
+            impulse.append(level if index == position else 0)
+        check(impulse, predictor)
+    flat ∈ list[int] ← []
+    for index in range(16):
+        flat.append(level)
+    check(flat, predictor)
+generator ∈ object ← random.Random(2644)
+for iteration in range(4096):
+    coefficients ∈ list[int] ← []
+    for k in range(16):
+        limit ← 640 if iteration < 2048 else 32767
+        sample ∈ int ← generator.randint(-limit, limit)
+        coefficients.append(sample)
+    prediction ∈ bytes ← generator.randbytes(16)
+    check(coefficients, prediction)
+
+arguments ∈ list[str] ← sys.argv
+Path(arguments[2]).write_bytes(bytes(requests))
+Path(arguments[3]).write_bytes(bytes(expected))
+result ∈ object ← subprocess.run([arguments[1]], input=bytes(requests), capture_output=True, timeout=30)
+actual ∈ bytes ← result.stdout
+status ∈ int ← result.returncode
+errors ∈ bytes ← result.stderr
+if status != 0 or len(errors) != 0 or actual != bytes(expected):
+    raise ValueError("synthetic transform or reconstruction mismatch")
+print("PASS", len(actual) // 80, "matrix checks including out-of-profile width stress")
+print("input", hashlib.sha256(requests).hexdigest())
+print("output", hashlib.sha256(actual).hexdigest())

@@ -1,5 +1,6 @@
-"""Direct Linux x86-64 runtime for the checked idric:luma_blocks_16 action.
+"""Direct Linux x86-64 runtimes for checked block actions.
 
+For idric:luma_blocks_16:
 rbp anchors the 560-byte request area and rbx the reference plane.
 r12..r15 survive scalar callbacks. Stack offsets below are hexadecimal:
 00 width, 04 height, 08 stride, 0c x, 10 y, 14 dx, 18 dy, 1c radius/phase,
@@ -7,11 +8,11 @@ r12..r15 survive scalar callbacks. Stack offsets below are hexadecimal:
 """
 import hashlib
 import sys
-from builtins import ValueError
+from builtins import ValueError, list
 from pathlib import Path
 from backend.elf64 import write_elf
 from backend.idric_x86 import Assembler, CheckedArtifact, parse_checked_artifact
-from backend.frame_callbacks import emit_callbacks
+from backend.frame_callbacks import emit_block_callbacks, emit_callbacks
 
 
 assembler ∈ Assembler ← Assembler()
@@ -34,9 +35,10 @@ def branch(condition ∈ str, destination ∈ str) → None:
     assembler.rel32(prefix, "frame:" + destination, condition + " frame:" + destination)
 
 
-def transfers() → None:
+def transfers(record_length ∈ int) → None:
     # For stdin and stdout the file descriptor equals the syscall number.
-    # Only an untouched 20-byte query can end with a clean EOF.
+    # Only an untouched query can end with a clean EOF. The other transfers
+    # in each protocol all have a different length.
     label("read")
     op("31 ff", "xor edi,edi")
     branch("jmp", "transfer")
@@ -57,7 +59,8 @@ def transfers() → None:
     branch("jne", "retry")
     op("c3", "ret")
     label("eof")
-    op("83 fa 14", "cmp edx,20")
+    immediate ∈ str ← bytes([record_length]).hex()
+    op("83 fa " + immediate, "cmp edx," + str(record_length))
     branch("jne", "fail")
     op("44 39 c2", "cmp edx,r8d")
     branch("jne", "fail")
@@ -305,19 +308,75 @@ def prediction() → None:
     branch("jmp", "query")
 
 
+def signed_blocks() → None:
+    # One immutable 48-byte input and one 80-byte output. Only addresses,
+    # transfer sizes and representation checks belong here. The callbacks
+    # select the transform, rounding and reconstruction rules.
+    label("start")
+    op("48 81 ec 80 00 00 00", "sub rsp,128")
+    op("48 89 e5", "mov rbp,rsp")
+    label("block")
+    op("48 89 ee", "mov rsi,rbp")
+    op("ba 30 00 00 00", "mov edx,48")
+    branch("call", "read")
+    op("45 31 e4", "xor r12d,r12d")
+    label("cell")
+    op("44 89 e7", "mov edi,r12d")
+    op("c1 ef 02", "shr edi,2 ; row")
+    op("44 89 e6", "mov esi,r12d")
+    op("83 e6 03", "and esi,3 ; column")
+    branch("call", "map")
+    op("48 63 f0", "movsxd rsi,eax")
+    op("48 39 c6", "cmp rsi,rax")
+    branch("jne", "fail")
+    op("42 89 44 a5 30", "mov [rbp+4*r12+48],eax")
+    op("42 0f b6 7c 25 20", "movzx edi,byte [rbp+r12+32]")
+    branch("call", "combine")
+    op("48 3d ff 00 00 00", "cmp rax,255")
+    branch("ja", "fail")
+    op("42 88 44 25 70", "mov [rbp+r12+112],al")
+    op("41 ff c4", "inc r12d")
+    op("41 83 fc 10", "cmp r12d,16")
+    branch("jne", "cell")
+    op("48 8d 75 30", "lea rsi,[rbp+48]")
+    op("ba 50 00 00 00", "mov edx,80")
+    branch("call", "write")
+    branch("jmp", "block")
+
+    # An unsigned comparison also rejects negative coordinates.
+    label("sample")
+    op("48 83 ff 03", "cmp rdi,3")
+    branch("ja", "fail")
+    op("48 83 fe 03", "cmp rsi,3")
+    branch("ja", "fail")
+    op("8d 04 be", "lea eax,[rsi+4*rdi]")
+    op("48 0f bf 44 45 00", "movsx rax,word [rbp+2*rax]")
+    op("c3", "ret")
+
+
 def compile_frame(handoff ∈ str, source ∈ str, output ∈ str, listing ∈ str) → None:
     artifact ∈ CheckedArtifact ← parse_checked_artifact(Path(handoff))
     actual ∈ str ← hashlib.sha256(Path(source).read_bytes()).hexdigest()
     recorded ∈ str ← artifact.source_sha256
     if actual != recorded:
         raise ValueError("frame source digest mismatch")
-    reference_plane()
-    requests()
-    motion_search()
-    prediction()
-    transfers()
-    sample()
-    emit_callbacks(assembler, artifact)
+    definitions ∈ list[tuple[str, str]] ← list(artifact.definitions)
+    signed ← False
+    for row in definitions:
+        if row[1].startswith('Foreign call ["idric:map_i16_u8_4x4"] '):
+            signed ← True
+    if signed:
+        signed_blocks()
+        transfers(48)
+        emit_block_callbacks(assembler, artifact)
+    else:
+        reference_plane()
+        requests()
+        motion_search()
+        prediction()
+        transfers(20)
+        sample()
+        emit_callbacks(assembler, artifact)
     result ∈ tuple[bytes, str] ← assembler.finish()
     image ∈ bytes ← write_elf(result[0])
     Path(output).write_bytes(image)
