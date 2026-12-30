@@ -4,7 +4,7 @@
 .type decode_picture, %function
 decode_picture:
     str x30, [sp, #-16]!
-    sub sp, sp, #3872
+    sub sp, sp, #3856
     mov x13, sp
     mov x9, x0
     mov w10, w1
@@ -115,7 +115,7 @@ decode_picture:
 .Lfailed:
     mov w0, #1
 .Lreturn:
-    add sp, x13, #3872
+    add sp, x13, #3856
     ldr x30, [sp], #16
     ret
 .Lproc_header:
