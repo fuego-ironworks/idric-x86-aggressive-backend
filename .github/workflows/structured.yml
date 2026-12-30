@@ -21,7 +21,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: fuego-ironworks/idric-arm-thumb
-          ref: bc0908f3c571ff8af968dfb5d0c5847adb7cb949
+          ref: 905981cd324c07f1f5ee622bde2c82fece39c376
           path: arm
           persist-credentials: false
       - name: Fetch the Idriç compiler pinned by the Thumb build
