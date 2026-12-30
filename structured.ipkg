@@ -1,0 +1,7 @@
+package idric_a64_structured
+version = 0.1.0
+sourcedir = "src"
+depends = idris2
+modules = Backend.A64.Structured, StructuredMain
+main = StructuredMain
+executable = idric-a64-structured
