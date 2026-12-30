@@ -1,6 +1,7 @@
 module Backend.A64.Structured
 
-import public Backend.ARMThumb.Structured
+import Backend.Structured
+import Backend.Structured.Assembly
 import Data.String
 
 -- Use the same typed expressions, statements and layouts as Thumb.
@@ -67,7 +68,7 @@ buffer layout region index =
   let (check, base) = case region of
                          ReferenceBytes => (the (List String) ["cbz x11, .Lfailed"], "x11")
                          _ => ([], "x12")
-   in (word "w14" (cast layout.planeBytes) ++
+   in (word "w14" (cast layout.spanBytes) ++
        ins (check ++ ["cmp " ++ index ++ ", w14", "b.hs .Lfailed"]), base)
 
 emit_value : Layout -> List String -> Value -> List String
@@ -83,9 +84,19 @@ emit_value layout regs@(a::rest) (ByteAt region index) =
 emit_value layout regs@(a::rest) (WordAt number index) =
   emit_value layout regs index ++ table layout number a ++
     ins ["ldr " ++ a ++ ", [x14, " ++ a ++ ", uxtw #2]"]
+-- Constants share the text section. ADR needs no runtime relocation.
+-- The assembler rejects a displacement outside its signed 21-bit range.
+emit_value layout regs@(a::rest) (Lookup name index) =
+  let label = lookup_label name in
+    emit_value layout regs index ++
+    ins ["movz w14, #" ++ label ++ "_length", "cmp " ++ a ++ ", w14", "b.hs .Lfailed",
+         "adr x14, " ++ label, "ldr " ++ a ++ ", [x14, " ++ a ++ ", uxtw #2]"]
 emit_value layout [a] (Combine _ _ _) = [".error \"expression too deep\""]
 emit_value layout regs@(a::b::rest) (Combine op x y) =
-  emit_value layout regs x ++ emit_value layout (b::rest) y ++ ins (binary op a b)
+  let operands = if delay_left (length (b::rest)) x y
+                    then emit_value layout (b::a::rest) y ++ emit_value layout (a::rest) x
+                    else emit_value layout regs x ++ emit_value layout (b::rest) y
+   in operands ++ ins (binary op a b)
 
 registers : List String
 registers = ["w0","w1","w2","w3","w4","w5","w6","w7"]
@@ -128,20 +139,21 @@ mutual
 procedure : Layout -> (String, List Step) -> List String
 procedure layout (name, body) =
   [".Lproc_" ++ name ++ ":", "    str x30, [sp, #-16]!"] ++
-  steps layout (".L" ++ name) 0 body ++ ins ["ldr x30, [sp], #16", "ret"]
+  steps layout (procedure_path name) 0 body ++ ins ["ldr x30, [sp], #16", "ret"]
 
-export
-emit_a64 : Layout -> String -> List Step -> List (String, List Step) -> String
-emit_a64 layout symbol body helpers =
-  let bytes = layout.frameBytes
-      frame = show (((bytes + 15) `div` 16) * 16)
-      required = 4 * (cast {to=Integer} layout.slotCount +
-                      cast {to=Integer} layout.tableCount * cast {to=Integer} layout.tableSize)
-   in if bytes <= 0 || bytes > 4080 || layout.planeBytes <= 0 ||
-         layout.slotCount < 0 || layout.tableCount < 0 || layout.tableSize < 0 ||
-         layout.tableSize > 4095 || cast bytes < required
+constant_array : (String, List Integer) -> List String
+constant_array array = ".p2align 2" :: constant_words array
+
+emit_kernel : Program -> String
+emit_kernel (Kernel symbol layout body helpers arrays) =
+  let bytes = workspace_bytes layout
+      aligned = ((bytes + 15) `div` 16) * 16
+      frame = show aligned
+   in if aligned > 4080
         then ".error \"invalid workspace layout\""
         else unlines $
+          -- MOVZ needs the length before its first use.
+          map constant_length arrays ++
           [".text", ".p2align 2", ".global " ++ symbol,
            ".type " ++ symbol ++ ", %function", symbol ++ ":"] ++
           ins ["str x30, [sp, #-16]!", "sub sp, sp, #" ++ frame, "mov x13, sp",
@@ -151,4 +163,9 @@ emit_a64 layout symbol body helpers =
           ins ["mov w0, #0", "b .Lreturn"] ++ [".Lfailed:", "    mov w0, #1", ".Lreturn:"] ++
           ins ["add sp, x13, #" ++ frame, "ldr x30, [sp], #16", "ret"] ++
           concatMap (procedure layout) helpers ++
+          concatMap constant_array arrays ++
           [".size " ++ symbol ++ ", .-" ++ symbol, ".section .note.GNU-stack,\"\",%progbits"]
+
+export
+emit_a64 : Program -> String
+emit_a64 = checked_assembly emit_kernel
