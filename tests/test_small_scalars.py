@@ -28,6 +28,7 @@ from backend.small_scalars import (
     bits8_test_bit,
     build_bits8_binary_elf,
     build_ootomo_e5m3_roundtrip_elf,
+    build_ootomo_e5m3_binary_elf,
     build_float_binary_elf,
     ootomo_e5m3_decode_f32,
     ootomo_e5m3_encode_f32,
@@ -204,6 +205,24 @@ class SmallScalarNativeTest(unittest.TestCase):
                     self.assertEqual(struct.unpack("<H", out)[0], expected)
                 else:
                     self.assertEqual(out, bytes([expected]))
+
+    def test_ootomo_observer_refuses_unsupported_results_without_a_byte(self):
+        from scripts.observe_low_precision import binary
+        for left, right, op in [(0x78, 0x78, "sub"), (0x77, 0x78, "sub"),
+                                (0, 0, "mul"), (255, 255, "add"), (255, 0, "div")]:
+            with self.subTest(left=left, right=right, operation=op):
+                with tempfile.TemporaryDirectory() as work:
+                    path = Path(work) / "observe"
+                    path.write_bytes(build_ootomo_e5m3_binary_elf(left, right, op))
+                    path.chmod(0o755)
+                    run = subprocess.run([path], capture_output=True, check=False)
+                    self.assertEqual((run.returncode, run.stdout), (65, b""))
+                with self.assertRaises(ScalarDomainError):
+                    binary("OotomoE5M3", left, right, op)
+        for code in (0, 1, 0x78, 0xF7):
+            expected = ootomo_e5m3_encode_f32(2 * ootomo_e5m3_decode_f32(code))
+            self.assertEqual(binary("OotomoE5M3", code, code, "add"), expected)
+        self.assertEqual(binary("OotomoE5M3", 0x78, 0x78, "add"), 0x80)
 
     def test_ootomo_e5m3_figures_roundtrip_all_payloads_in_x86(self):
         self.assertEqual(run_elf(build_ootomo_e5m3_roundtrip_elf()), bytes(range(256)))

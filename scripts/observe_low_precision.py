@@ -117,12 +117,14 @@ def reference_text(value: float) -> str:
     return f"{value:.6f}"
 
 
-def run_payload(image: bytes, width: int) -> int:
+def run_payload(image: bytes, width: int, *, ootomo: bool = False) -> int:
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "candidate"
         path.write_bytes(image)
         path.chmod(0o755)
         run = subprocess.run([path], capture_output=True, check=False)
+    if ootomo and run.returncode == 65 and not run.stdout:
+        raise ScalarDomainError("OotomoE5M3 result outside the positive storage domain")
     if run.returncode != 0:
         raise SystemExit(f"candidate exit={run.returncode} stderr={run.stderr!r}")
     if len(run.stdout) != width:
@@ -139,7 +141,7 @@ def binary(key: str, left: int, right: int, operation: str) -> int:
         image = build_float_binary_elf(
             fmt.signed, left, right, operation, saturating=fmt.saturating
         )
-    return run_payload(image, fmt.width)
+    return run_payload(image, fmt.width, ootomo=fmt.signed is None)
 
 
 @lru_cache(maxsize=None)
@@ -151,7 +153,7 @@ def unary(key: str, value: int, operation: str) -> int:
         image = build_float_unary_elf(
             fmt.signed, value, operation, saturating=fmt.saturating
         )
-    return run_payload(image, fmt.width)
+    return run_payload(image, fmt.width, ootomo=fmt.signed is None)
 
 
 CANONICAL_DIRECTION = [E3M2.decode(payload) for payload in E3M2_DIRECTION]

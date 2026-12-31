@@ -574,9 +574,16 @@ def _emit_ootomo_e5m3_decode(machine: X86Scalar, payload: int, xmm: int) -> None
 def _emit_ootomo_e5m3_encode(machine: X86Scalar) -> None:
     """Encode positive-normal Float32 in xmm0 with the published storage map."""
     machine.movd_eax_xmm0()
+    # An unsigned range test after subtracting the bias rejects both
+    # underflow (including zero) and negative, nonfinite or oversized results.
     machine.emit(b"\x2d\x00\x00\x00\x38")       # sub eax, 0x38000000
+    machine.emit(b"\x3d\x00\x00\x00\x10")       # cmp eax, 1 << 28
+    machine.branch(b"\x0f\x82", "ootomo_in_range")  # jb
+    machine.mov_eax(60)
+    machine.mov_edi(65)  # unsupported result, no payload
+    machine.syscall()
+    machine.label("ootomo_in_range")
     machine.emit(b"\xc1\xe8\x14")                   # shr eax, 20
-    machine.emit(b"\x25\xff\x00\x00\x00")       # and eax, 0xff
 
 
 def build_ootomo_e5m3_binary_elf(left_payload: int, right_payload: int, operation: str) -> bytes:
